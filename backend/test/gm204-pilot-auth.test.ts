@@ -5,23 +5,25 @@ import {development16} from '../src/development16.ts';
 import {digest,verifyPassword} from '../src/security.ts';
 
 test('GM204 invitation is isolated, fails closed and preserves duplicate accounts',async()=>{
- const keys=['GM204_PILOT_AUTH_ENABLED','GM204_PILOT_MOBILE','GM204_ENROLLMENT_PASSWORD_SHA256','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED','NODE_ENV'] as const;
+ const keys=['GM204_PILOT_AUTH_ENABLED','GM204_PILOT_MOBILE','GM204_ENROLLMENT_PASSWORD_SHA256','GM204_PILOT_INVITATIONS_JSON','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED','NODE_ENV'] as const;
  const before=keys.map(k=>process.env[k]);
  const pass='Synthetic-test-secret-only-1234567890';
  const form={mobile:'0500000001',name:'Sample customer',email:'',password:pass,confirmPassword:pass,fixture:'SAMPLE-UAE-ID',sampleOnly:true};
- let db='gm204_staging',role='gm_app',stored='',writes=0,maintenance=false;
+ let db='gm204_staging',role='gm_app',writes=0,maintenance=false;
+ const accounts=new Map<string,{id:string,password_hash:string}>();
  const c={query:async(sql:string,args:unknown[]=[])=>{
   if(sql.startsWith('SELECT current_database'))return {rows:[{db,role}]};
   if(sql.startsWith('SELECT * FROM development_control'))return {rows:[{maintenance,kyc_enabled:true,otp_enabled:true}]};
-  if(sql.startsWith('INSERT INTO customers')){if(stored)return {rows:[]};stored=String(args[1]);writes++;return {rows:[{id:'sample-id'}]};}
+  if(sql.startsWith('INSERT INTO customers')){const mobile=String(args[3]);if(accounts.has(mobile))return {rows:[]};const row={id:'sample-'+accounts.size,password_hash:String(args[1])};accounts.set(mobile,row);writes++;return {rows:[{id:row.id}]};}
   if(sql.startsWith('INSERT INTO dev_kyc')){writes++;return {rows:[]};}
-  if(sql.startsWith('SELECT id,password_hash FROM customers')){assert.equal(args[1],true);return {rows:stored?[{id:'sample-id',password_hash:stored}]:[]};}
+  if(sql.startsWith('SELECT id,password_hash FROM customers')){assert.equal(args[1],true);const row=accounts.get(String(args[0]));return {rows:row?[row]:[]};}
   if(sql.startsWith('INSERT INTO sessions')){writes++;assert.match(String(args[0]),/^[0-9a-f]{64}$/);return {rows:[]};}
   throw Error('Unexpected SQL');
  }} as unknown as PoolClient;
  const call=(path='/v1/dev/auth/register',body:Record<string,unknown>=form,method='POST')=>development16({c,path,method,user:null,body:async()=>body,audit:async()=>{}});
  const denied=(status:number)=>(e:unknown)=>typeof e==='object'&&e!==null&&'status' in e&&e.status===status;
  try{
+  delete process.env.GM204_PILOT_INVITATIONS_JSON;
   Object.assign(process.env,{GM204_PILOT_AUTH_ENABLED:'false',GM204_PILOT_MOBILE:'+971500000001',GM204_ENROLLMENT_PASSWORD_SHA256:digest(pass),DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false',NODE_ENV:'production'});
   await assert.rejects(call(),denied(503));
   process.env.GM204_PILOT_AUTH_ENABLED='true';
@@ -38,12 +40,32 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   assert.equal(writes,0);
   const registered=await call();assert.equal(registered?.status,201);
   assert.deepEqual(registered?.data,{ok:true,synthetic:true,phoneVerified:false,identityVerified:false});
-  assert(await verifyPassword(pass,stored));assert.equal(writes,2);
-  const hash=stored;
-  await assert.rejects(call(),denied(409));assert.equal(stored,hash);assert.equal(writes,2);
+  const hash=accounts.get('+971500000001')!.password_hash;
+  assert(await verifyPassword(pass,hash));assert.equal(writes,2);
+  await assert.rejects(call(),denied(409));assert.equal(accounts.get('+971500000001')!.password_hash,hash);assert.equal(writes,2);
   await assert.rejects(call('/v1/dev/auth/login',{mobile:form.mobile,password:'Wrong-Synthetic-Pass-1234'}),denied(401));
   const logged=await call('/v1/dev/auth/login',{mobile:form.mobile,password:pass});
   assert.match((logged?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
   assert.equal(writes,3);
+  const second='Another-synthetic-secret-only-23456789';
+  const invites=[['+971500000001',digest(pass)],['+971500000002',digest(second)]];
+  for(const malformed of ['not-json','[]',JSON.stringify([invites[0],invites[0]]),JSON.stringify([invites[0],['+971500000002',digest(pass)]])]){
+   process.env.GM204_PILOT_INVITATIONS_JSON=malformed;
+   await assert.rejects(call(),denied(503));
+  }
+  process.env.GM204_PILOT_INVITATIONS_JSON=JSON.stringify(invites);
+  const other={...form,mobile:'0500000002',password:second,confirmPassword:second};
+  await assert.rejects(call(undefined,{...other,password:pass,confirmPassword:pass}),denied(403));
+  await assert.rejects(call(undefined,{...other,mobile:'0500000003'}),denied(403));
+  assert.equal((await call(undefined,other))?.status,201);
+  await assert.rejects(call(undefined,other),denied(409));
+  assert.equal(accounts.size,2);
+  assert(await verifyPassword(second,accounts.get('+971500000002')!.password_hash));
+  await assert.rejects(call('/v1/dev/auth/login',{mobile:other.mobile,password:pass}),denied(401));
+  for(const [mobile,password] of [[form.mobile,pass],[other.mobile,second]]){
+   const result=await call('/v1/dev/auth/login',{mobile,password});
+   assert.match((result?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
+  }
+  assert.equal(writes,7);
  }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
 });
