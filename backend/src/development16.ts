@@ -1,20 +1,38 @@
 import type {PoolClient} from 'pg';
-import {randomInt} from 'node:crypto';
+import {randomInt,timingSafeEqual} from 'node:crypto';
 import {ApiError,text,email,uuid,password,hashPassword,verifyPassword,digest,token} from './security.ts';
 type Context={c:PoolClient;path:string;method:string|undefined;user:{id:string;role:string}|null;body:()=>Promise<Record<string,unknown>>;audit:(a:string,t?:string|null)=>Promise<void>};
 export async function development16({c,path,method,user,body,audit}:Context):Promise<{data:unknown;status?:number}|null>{
  if(!path.startsWith('/v1/dev/')&&!path.startsWith('/v1/admin/dev/'))return null;
- if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
+ // Compact APK compatibility: a single explicitly invited sample identity, never open enrollment.
+ const pilot=process.env.GM204_PILOT_AUTH_ENABLED==='true';
+ const pilotRoute=method==='POST'&&['/v1/dev/auth/register','/v1/dev/auth/login'].includes(path);
+ const isolatedPilot=pilot&&pilotRoute;
+ if(pilot){
+  // Fail closed if a deployment inadvertently enables other development or payment features.
+  if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'||process.env.SYNTHETIC_REQUESTS_ENABLED==='true')
+   throw new ApiError(503,'Pilot configuration unavailable');
+  if(!isolatedPilot)throw new ApiError(503,'Development edition disabled');
+  const identity=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+  if(identity?.db!=='gm204_staging'||identity?.role!=='gm_app')
+   throw new ApiError(503,'Pilot database unavailable');
+  if(!/^\\+9715[024568][0-9]{7}$/.test(process.env.GM204_PILOT_MOBILE??'')||
+     !/^[0-9a-f]{64}$/.test(process.env.GM204_ENROLLMENT_PASSWORD_SHA256??''))
+   throw new ApiError(503,'Pilot configuration unavailable');
+ }else if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
  const control=(await c.query('SELECT * FROM development_control WHERE id=true')).rows[0];
  if(path.startsWith('/v1/admin/')&&user?.role!=='admin')throw new ApiError(403,'Admin required');
  if(path.startsWith('/v1/dev/auth/')){
   if(control.maintenance||(!control.otp_enabled&&['/v1/dev/auth/start','/v1/dev/auth/verify'].includes(path)))throw new ApiError(503,'Synthetic authentication disabled');
   const b=await body();
   if(method==='POST'&&path==='/v1/dev/auth/register'){
-   if(process.env.NODE_ENV!=='development'||process.env.SYNTHETIC_REQUESTS_ENABLED!=='true'||!control.kyc_enabled)throw new ApiError(503,'Sample registration unavailable');
+   if(!control.kyc_enabled||(!isolatedPilot&&(process.env.NODE_ENV!=='development'||process.env.SYNTHETIC_REQUESTS_ENABLED!=='true')))throw new ApiError(503,'Sample registration unavailable');
    let mobile=text(b.mobile,9,13);if(/^05[024568][0-9]{7}$/.test(mobile))mobile='+971'+mobile.slice(1);
    if(!/^\+9715[024568][0-9]{7}$/.test(mobile))throw new ApiError(400,'Valid UAE mobile required');
    const pass=password(b.password);if(pass!==b.confirmPassword)throw new ApiError(400,'Passwords do not match');
+   if(isolatedPilot&&(mobile!==process.env.GM204_PILOT_MOBILE||pass.length<24||
+      !timingSafeEqual(Buffer.from(digest(pass),'hex'),Buffer.from(process.env.GM204_ENROLLMENT_PASSWORD_SHA256!,'hex'))))
+    throw new ApiError(403,'Pilot enrollment not authorized');
    if(!['SAMPLE-UAE-ID','SAMPLE-PASSPORT'].includes(String(b.fixture))||b.sampleOnly!==true)throw new ApiError(400,'Built-in sample required');
    const mail=b.email===undefined||b.email===''?mobile.slice(1)+'@uae.invalid':email(b.email);
    if(!mail.endsWith('.invalid'))throw new ApiError(400,'Use a synthetic email ending in .invalid');
@@ -41,7 +59,8 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   }
   if(method==='POST'&&path==='/v1/dev/auth/login'){
    let mobile=text(b.mobile,9,13);if(mobile.startsWith('05'))mobile='+971'+mobile.slice(1);
-   const row=(await c.query("SELECT id,password_hash FROM customers WHERE uae_mobile=$1 AND status='active'",[mobile])).rows[0];
+   if(isolatedPilot&&mobile!==process.env.GM204_PILOT_MOBILE)throw new ApiError(401,'Invalid credentials');
+   const row=(await c.query("SELECT id,password_hash FROM customers WHERE uae_mobile=$1 AND status='active' AND ($2::boolean=false OR (role='customer' AND email LIKE '%.invalid'))",[mobile,isolatedPilot])).rows[0];
    if(!row||!await verifyPassword(password(b.password),row.password_hash))throw new ApiError(401,'Invalid credentials');
    const bearer=token();await c.query("INSERT INTO sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '8 hours')",[digest(bearer),row.id]);await audit('dev.mobile.login',row.id);return {data:{token:bearer,synthetic:true}};
   }
