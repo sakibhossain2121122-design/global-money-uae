@@ -16,7 +16,7 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   const identity=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
   if(identity?.db!=='gm204_staging'||identity?.role!=='gm_app')
    throw new ApiError(503,'Pilot database unavailable');
-  if(!/^\\+9715[024568][0-9]{7}$/.test(process.env.GM204_PILOT_MOBILE??'')||
+  if(!/^\+9715[024568][0-9]{7}$/.test(process.env.GM204_PILOT_MOBILE??'')||
      !/^[0-9a-f]{64}$/.test(process.env.GM204_ENROLLMENT_PASSWORD_SHA256??''))
    throw new ApiError(503,'Pilot configuration unavailable');
  }else if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
