@@ -13,9 +13,11 @@
     "test:payment-methods": "node --experimental-test-module-mocks test/payment-methods-readonly.test.mjs",
     "test:premium": "node test/premium-integration.test.ts",
     "test:premium15": "node test/premium15-integration.test.ts",
-    "test:integrity": "node test/migration-integrity.test.ts"
+    "test:integrity": "node test/migration-integrity.test.ts",
+    "test:development": "node test/development16.test.ts"
   },
   "dependencies": {
+    "file-type": "^22.3.0",
     "pg": "8.16.3"
   },
   "devDependencies": {

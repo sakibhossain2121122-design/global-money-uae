@@ -1,16 +1,24 @@
+import { fileTypeFromBuffer } from 'file-type';
+import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
+import {development16} from './development16.ts';
 import { premium15 } from './premium15.ts';
+import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL required');
 const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:10, connectionTimeoutMillis:5000});
 pool.on('error', () => console.error(JSON.stringify({event:'database.connection.failed'})));
-const limiter = new Limiter(), authLimiter = new Limiter(10, 15*60000);
+const limiter = new Limiter(), authLimiter = new Limiter(
+process.env.LOCAL_LOGIN_TESTING === 'true' &&
+process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
+process.env.NODE_ENV !== 'production' ? 10000 : 10,
+15*60000);
 const dummyHash = await hashPassword(token());
-async function body(req: IncomingMessage): Promise<Record<string,unknown>> {
+async function body(req: IncomingMessage, maxBytes = 16384): Promise<Record<string,unknown>> {
  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new ApiError(415,'JSON required');
  req.setEncoding('utf8');
- let value = ''; for await (const chunk of req) { value += chunk; if (Buffer.byteLength(value)>16384) throw new ApiError(413,'Request too large'); }
+ let value = ''; for await (const chunk of req) { value += chunk; if (Buffer.byteLength(value)>maxBytes) throw new ApiError(413,'Request too large'); }
  try { const parsed: unknown = JSON.parse(value); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error(); return parsed as Record<string,unknown>; }
  catch { throw new ApiError(400,'Invalid JSON'); }
 }
@@ -18,7 +26,10 @@ function send(res: ServerResponse, status:number, data:unknown) { res.writeHead(
 const unavailable = /^\/v1\/(add-money|botim-money|payments|payouts|transfers|remittances|wallet\/credit|wallet\/debit|kyc\/documents)(\/|$)/;
 const server = createServer(async (req,res) => {
  let actor: string | null = null;
- const c = await pool.connect().catch(() => null);
+ const c = await pool.connect().catch((e) => {
+ console.error('DB CONNECTION ERROR:', e.code || 'UNKNOWN');
+ return null;
+});
  if (!c) {send(res,503,{error:'Service unavailable'}); return;}
  try {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -29,7 +40,8 @@ const server = createServer(async (req,res) => {
   await c.query('BEGIN');
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
-  if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
+  if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
+  else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
    if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
    if(path.endsWith('register')) {
@@ -52,11 +64,56 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   const premium=await premium15({c,path,method,user,body:()=>body(req),audit});
+   const dev=await development16({c,path,method,user,body:()=>body(req),audit});
+   if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'&&user.role!=='admin'&&method!=='GET'&&path!=='/v1/auth/logout'&&(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0].maintenance)throw new ApiError(503,'Development maintenance');
+   const logos=await logoManagement({
+ c,path,method,user,
+ body:()=>body(req,1500000),audit
+ });
+ const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
    if(premium){result=premium.data;status=premium.status??200;}
    else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
-   else if(method==='GET' && path==='/v1/me') result=user;
+   else if(method==='GET' && path==='/v1/me') {
+     result=(await c.query(
+       'SELECT id,name,email,uae_mobile,status,role,customer_care_name FROM customers WHERE id=$1',
+       [actor]
+     )).rows[0];
+   }
    else if(method==='PATCH' && path==='/v1/me') {const b=await body(req);await c.query('UPDATE customers SET name=$1 WHERE id=$2',[text(b.name),actor]);await audit('profile.update');result={ok:true};}
+   else if(method==='POST' && path==='/v1/me/password') {
+     const b=await body(req);
+     const current=password(b.currentPassword);
+     const next=password(b.newPassword);
+
+     if(next!==b.confirmPassword)
+       throw new ApiError(400,'Passwords do not match');
+
+     if(current===next)
+       throw new ApiError(400,'Choose a different password');
+
+     const row=(await c.query(
+       'SELECT password_hash FROM customers WHERE id=$1 FOR UPDATE',
+       [actor]
+     )).rows[0];
+
+     if(!row || !await verifyPassword(current,row.password_hash))
+       throw new ApiError(400,'Current password is incorrect');
+
+     const hash=await hashPassword(next);
+
+     await c.query(
+       'UPDATE customers SET password_hash=$1 WHERE id=$2',
+       [hash,actor]
+     );
+
+     await c.query(
+       'DELETE FROM sessions WHERE customer_id=$1',
+       [actor]
+     );
+
+     await audit('profile.password.changed');
+     result={ok:true,signInRequired:true};
+   }
    else if(method==='GET' && path==='/v1/wallet') result={balance:null,currency:'AED',postingEnabled:false};
    else if(method==='GET' && path==='/v1/rates') result={pair:'AED/BDT',value:null,available:false};
    else if(method==='GET' && path==='/v1/kyc') result={status:'unavailable',documentsAccepted:false};
@@ -66,7 +123,48 @@ const server = createServer(async (req,res) => {
    else if(method==='DELETE' && /^\/v1\/beneficiaries\/[0-9a-f-]{36}$/.test(path)) {await c.query('DELETE FROM beneficiaries WHERE id=$1 AND customer_id=$2',[uuid(path.split('/').pop()),actor]);await audit('beneficiary.delete');result={ok:true};}
    else if(method==='GET' && path==='/v1/support') result=(await c.query('SELECT id,subject,status,created_at FROM support_tickets WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
    else if(method==='POST' && path==='/v1/support') {const b=await body(req);result=(await c.query('INSERT INTO support_tickets(customer_id,subject,message) VALUES($1,$2,$3) RETURNING id',[actor,text(b.subject),text(b.message,1,2000)])).rows[0];await audit('support.create');status=201;}
-   else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELECT id,email,name,status,role FROM customers ORDER BY created_at DESC LIMIT 100')).rows;
+
+else if(method==='POST' && path==='/v1/admin/users') {
+ if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+ if(process.env.NODE_ENV!=='development' ||
+    process.env.DEVELOPMENT_EDITION_ENABLED!=='true' ||
+    process.env.SYNTHETIC_REQUESTS_ENABLED!=='true')
+   throw new ApiError(503,'Sample account creation disabled');
+
+ const b=await body(req);
+ if(b.sampleOnly!==true)
+   throw new ApiError(400,'Sample account required');
+
+ let mobile=text(b.mobile,9,13);
+ if(/^05[024568][0-9]{7}$/.test(mobile))
+   mobile='+971'+mobile.slice(1);
+
+ if(!/^\+9715[024568][0-9]{7}$/.test(mobile))
+   throw new ApiError(400,'Valid UAE mobile required');
+
+ const pass=password(b.password);
+ if(pass!==b.confirmPassword)
+   throw new ApiError(400,'Passwords do not match');
+
+ const mail=mobile.slice(1)+'@uae.invalid';
+ const hash=await hashPassword(pass);
+
+ const row=(await c.query(
+ 'INSERT INTO customers(name,email,uae_mobile,password_hash,created_by,customer_care_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id',
+ [text(b.name),mail,mobile,hash,user.id,user.name]
+ )).rows[0];
+
+ if(!row)
+   throw new ApiError(409,'Sample account already exists');
+
+ await audit('admin.customer.create',row.id);
+ result={id:row.id,synthetic:true,phoneVerified:false};
+ status=201;
+}
+
+else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELECT id,email,name,uae_mobile,customer_care_name,status,role FROM customers ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/support') result=(await c.query('SELECT id,customer_id,subject,message,status FROM support_tickets ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/transactions') result=(await c.query('SELECT id,customer_id,status,created_at FROM transactions ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/rates') result=(await c.query('SELECT pair,value,updated_at FROM rates')).rows;
@@ -82,16 +180,25 @@ const server = createServer(async (req,res) => {
     const b=await body(req);const value=text(b.value,1,20);if(!/^\d{1,10}(\.\d{1,6})?$/.test(value)||Number(value)<=0)throw new ApiError(400,'Invalid rate');
     await c.query("INSERT INTO rates(pair,value) VALUES('AED/BDT',$1) ON CONFLICT(pair) DO UPDATE SET value=$1,updated_at=now()",[value]);await audit('admin.rate.configure','AED/BDT');result={ok:true,customerVisible:false};
    
-} else if (method === 'POST' && path === '/v1/deposit-requests') {
+} else if (method === 'POST' && (
+  path === '/v1/deposit-requests' ||
+  path === '/v1/deposit-requests/gallery'
+)) {
   if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   if (user.role !== 'customer')
     throw new ApiError(403,'Customer access required');
 
-  const b = await body(req);
+  const b = await body(req,
+    path === '/v1/deposit-requests/gallery' &&
+    process.env.NODE_ENV === 'development' &&
+    process.env.DEVELOPMENT_EDITION_ENABLED === 'true'
+      ? 16 * 1024 * 1024 : 16384);
   if(!/^[0-9]{1,6}(\.[0-9]{1,2})?$/.test(String(b.amountAed)))throw new ApiError(400,'Exact decimal amount required');
   const amount = Number(b.amountAed);
+  const limit=(await c.query('SELECT min_aed,max_aed FROM service_limits WHERE service=$1 AND enabled=true',[path.includes('deposit')?'add_money':'send_money'])).rows[0];
+  if(limit&&(amount<Number(limit.min_aed)||amount>Number(limit.max_aed)))throw new ApiError(400,'Outside configured staging limits');
   const methodId = text(b.paymentMethodId,1,80);
   const key = text(b.idempotencyKey,1,80);
   const fixture = text(b.receiptFixtureKey,1,80);
@@ -109,16 +216,61 @@ const server = createServer(async (req,res) => {
   if (!pm.rowCount)
     throw new ApiError(400,'Invalid payment method');
 
+  const galleryUpload =
+    path === '/v1/deposit-requests/gallery';
+
+  let galleryImage: Buffer | null = null;
+  let galleryMime: string | null = null;
+
+  if (galleryUpload) {
+    if (
+      process.env.NODE_ENV !== 'development' ||
+      process.env.DEVELOPMENT_EDITION_ENABLED !== 'true'
+    ) throw new ApiError(503,'Gallery test disabled');
+
+    const encoded = b.receiptImage;
+
+    if (typeof encoded !== 'string' ||
+        encoded.length > 4 * Math.ceil(10 * 1024 * 1024 / 3))
+      throw new ApiError(400,'Invalid sample image');
+
+    const bytes = Buffer.from(encoded,'base64');
+    if (bytes.length > 10 * 1024 * 1024)
+      throw new ApiError(413,'Sample image too large');
+
+    const detected = await fileTypeFromBuffer(bytes).catch(() => undefined);
+
+    if (!detected ||
+        !['image/jpeg','image/png','image/webp'].includes(detected.mime))
+      throw new ApiError(400,'Invalid test receipt image');
+
+    galleryMime = detected.mime;
+
+    galleryImage = bytes;
+  }
+
   const created = await c.query(
     `INSERT INTO deposit_requests
     (customer_id,payment_method_id,amount_aed,
      customer_reference,receipt_fixture_key,
-     fixture_only,idempotency_key)
-    VALUES($1,$2,$3,$4,$5,true,$6)
+     fixture_only,idempotency_key,
+     sample_receipt_image,sample_receipt_mime)
+    VALUES($1,$2,$3,$4,$5,true,$6,$7,$8)
     ON CONFLICT (customer_id,idempotency_key)
     WHERE idempotency_key IS NOT NULL
     DO NOTHING RETURNING id,status`,
-    [actor,methodId,amount.toFixed(2),fixture,fixture,key]
+    [actor,methodId,amount.toFixed(2),fixture,fixture,key,
+    galleryUpload ? galleryImage :
+    process.env.DEVELOPMENT_EDITION_ENABLED==='true'
+      ? await readSampleReceipt(new URL(
+          b.sampleReceipt === 'B'
+            ? '../fixtures/sample-receipt-b.png'
+            : '../fixtures/sample-receipt-a.png',
+          import.meta.url))
+      : null,
+    galleryUpload ? galleryMime :
+    process.env.DEVELOPMENT_EDITION_ENABLED==='true'
+      ? 'image/png' : null]
   );
 
   if (!created.rowCount)
@@ -139,13 +291,42 @@ const server = createServer(async (req,res) => {
   )).rows;
 
 
+} else if (method === 'POST' && path === '/v1/admin/sample-receipt') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  if (process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')
+    throw new ApiError(503,'Sample receipts disabled');
+
+  const b = await body(req);
+  const id = uuid(b.id);
+
+  const receipt = (await c.query(
+    `SELECT sample_receipt_mime,
+     encode(sample_receipt_image,'base64') AS image
+     FROM deposit_requests
+     WHERE id=$1 AND fixture_only=true`,
+    [id]
+  )).rows[0];
+
+  if (!receipt || !receipt.image)
+    throw new ApiError(404,'Sample receipt unavailable');
+
+  await audit('deposit.fixture.receipt.view',id);
+
+  result={
+    ...receipt,
+    sampleOnly:true
+  };
+
 } else if (method === 'GET' && path === '/v1/admin/deposit-requests') {
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
   result=(await c.query(
     `SELECT id,customer_id,payment_method_id,
-     amount_aed,status,fixture_only,
+       receipt_fixture_key,
+       amount_aed,status,fixture_only,
      created_at,updated_at,transaction_reference,reference_updated_at
      FROM deposit_requests
      WHERE fixture_only=true
@@ -207,6 +388,46 @@ const server = createServer(async (req,res) => {
     [next,actor,id,trx]
   );
 
+  if (
+    next === 'successful' &&
+    process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
+    process.env.NODE_ENV === 'development' &&
+    process.env.SYNTHETIC_REQUESTS_ENABLED === 'true'
+  ) {
+    const control = (await c.query(
+      'SELECT balance_enabled FROM development_control WHERE id=true FOR SHARE'
+    )).rows[0];
+
+    if (!control?.balance_enabled)
+      throw new ApiError(503,'Preview balance disabled');
+
+    const deposit = (await c.query(
+      `SELECT customer_id,
+       (amount_aed*100)::bigint AS delta_minor
+       FROM deposit_requests
+       WHERE id=$1 AND fixture_only=true`,
+      [id]
+    )).rows[0];
+
+    if (!deposit)
+      throw new ApiError(404,'Request not found');
+
+    await c.query(
+      'SELECT id FROM customers WHERE id=$1 FOR UPDATE',
+      [deposit.customer_id]
+    );
+
+    await c.query(
+      `INSERT INTO dev_balance_events
+       (customer_id,actor_id,delta_minor,reason,idempotency_key)
+       VALUES($1,$2,$3,$4,$5)`,
+      [deposit.customer_id,actor,deposit.delta_minor,
+       'TEST-DEPOSIT-'+id,id]
+    );
+
+    await audit('dev.balance.deposit',id);
+  }
+
   await audit('deposit.fixture.review',id);
 
   result={
@@ -226,6 +447,8 @@ const server = createServer(async (req,res) => {
   const b = await body(req);
   if(!/^[0-9]{1,6}(\.[0-9]{1,2})?$/.test(String(b.amountAed)))throw new ApiError(400,'Exact decimal amount required');
   const amount = Number(b.amountAed);
+  const limit=(await c.query('SELECT min_aed,max_aed FROM service_limits WHERE service=$1 AND enabled=true',[path.includes('deposit')?'add_money':'send_money'])).rows[0];
+  if(limit&&(amount<Number(limit.min_aed)||amount>Number(limit.max_aed)))throw new ApiError(400,'Outside configured staging limits');
   const beneficiaryId = uuid(b.beneficiaryId);
   const key = text(b.idempotencyKey,1,80);
 
@@ -236,21 +459,34 @@ const server = createServer(async (req,res) => {
     throw new ApiError(400,'Synthetic request required');
 
   const owner = await c.query(
-    'SELECT id FROM beneficiaries WHERE id=$1 AND customer_id=$2',
+    'SELECT id,provider,name,account,bank FROM beneficiaries WHERE id=$1 AND customer_id=$2',
     [beneficiaryId,actor]
   );
 
   if (!owner.rowCount)
     throw new ApiError(404,'Beneficiary not found');
 
+  const provider = owner.rows[0].provider;
+
+  const pricing = (await c.query(
+    'SELECT provider,rate,fee_aed,min_aed,max_aed,enabled FROM provider_rates WHERE provider=$1',
+    [provider]
+  )).rows[0];
+
+  if (!pricing || !pricing.enabled || pricing.rate == null)
+    throw new ApiError(409,'Provider rate unavailable');
+
+  if (amount < Number(pricing.min_aed) || amount > Number(pricing.max_aed))
+    throw new ApiError(400,'Outside provider limits');
+
   const created = await c.query(
     `INSERT INTO service_requests
-    (customer_id,request_type,amount_aed,beneficiary_id,idempotency_key,customer_note)
-    VALUES($1,'send_money',$2,$3,$4,'Synthetic request only')
+    (customer_id,request_type,amount_aed,beneficiary_id,idempotency_key,customer_note,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot)
+    VALUES($1,'send_money',$2,$3,$4,'Synthetic request only',$5,$6,$7,round($2::numeric*$6::numeric,2),$8,$9,$10)
     ON CONFLICT(customer_id,idempotency_key)
     WHERE idempotency_key IS NOT NULL
-    DO NOTHING RETURNING id,status`,
-    [actor,amount.toFixed(2),beneficiaryId,key]
+    DO NOTHING RETURNING id,status,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot`,
+    [actor,amount.toFixed(2),beneficiaryId,key,provider,pricing.rate,pricing.fee_aed,owner.rows[0].name,owner.rows[0].account,owner.rows[0].bank]
   );
 
   if (!created.rowCount)
@@ -283,7 +519,7 @@ const server = createServer(async (req,res) => {
     throw new ApiError(503,'Synthetic requests disabled');
 
   result=(await c.query(
-    `SELECT id,amount_aed,beneficiary_id,status,created_at,updated_at,transaction_reference,reference_updated_at
+    `SELECT id,amount_aed,beneficiary_id,status,created_at,updated_at,transaction_reference,reference_updated_at,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot
     FROM service_requests
     WHERE customer_id=$1
     AND request_type='send_money'
@@ -300,7 +536,7 @@ const server = createServer(async (req,res) => {
 
   result=(await c.query(
     `SELECT id,customer_id,beneficiary_id,
-      amount_aed,status,created_at,updated_at,transaction_reference,reference_updated_at
+      amount_aed,status,created_at,updated_at,transaction_reference,reference_updated_at,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot
      FROM service_requests
      WHERE request_type='send_money'
        AND customer_note='Synthetic request only'
@@ -327,7 +563,9 @@ const server = createServer(async (req,res) => {
     throw new ApiError(400,'Valid test TRX ID required');
 
   const found=await c.query(
-    `SELECT status FROM service_requests
+    `SELECT status,customer_id,
+    ((amount_aed+coalesce(fee_aed_snapshot,0))*100)::bigint AS debit_minor
+    FROM service_requests
      WHERE id=$1 AND request_type='send_money'
        AND customer_note='Synthetic request only'
        AND idempotency_key LIKE 'synthetic:%'
@@ -349,6 +587,49 @@ const server = createServer(async (req,res) => {
 
   if (!allowed)
     throw new ApiError(409,'Invalid status transition');
+
+  if(next==='successful'){
+    if(process.env.NODE_ENV!=='development' ||
+       process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
+      throw new ApiError(503,'Preview debit unavailable');
+
+    const control=(await c.query(
+      'SELECT balance_enabled FROM development_control WHERE id=true FOR SHARE'
+    )).rows[0];
+
+    if(!control?.balance_enabled)
+      throw new ApiError(503,'Preview balance disabled');
+
+    const customerId=found.rows[0].customer_id;
+    const debit=BigInt(found.rows[0].debit_minor);
+
+    if(debit<=0n || debit>10000000n)
+      throw new ApiError(400,'Invalid preview debit');
+
+    await c.query(
+      'SELECT id FROM customers WHERE id=$1 FOR UPDATE',
+      [customerId]
+    );
+
+    const balance=BigInt((await c.query(
+      'SELECT coalesce(sum(delta_minor),0)::text AS n FROM dev_balance_events WHERE customer_id=$1',
+      [customerId]
+    )).rows[0].n);
+
+    if(balance<debit)
+      throw new ApiError(409,'Insufficient preview balance');
+
+    await c.query(
+      `INSERT INTO dev_balance_events
+       (customer_id,actor_id,delta_minor,reason,idempotency_key)
+       VALUES($1,$2,$3,$4,$5)`,
+      [customerId,actor,(-debit).toString(),
+       'TEST-SEND-'+id,id]
+    );
+
+    await audit('dev.balance.send',id);
+  }
+
 
   await c.query(
     `UPDATE service_requests
@@ -465,10 +746,17 @@ const server = createServer(async (req,res) => {
   await c.query('ROLLBACK').catch(()=>{});
   const status=e instanceof ApiError?e.status:((e as {code?:string}).code==='23505'?409:500);
   // Never log passwords, tokens, beneficiary accounts, request bodies or raw SQL errors.
-  console.error(JSON.stringify({event:'request.rejected',actor,status}));
+  console.error(JSON.stringify({
+event:'request.rejected',
+actor,status,
+dbCode: process.env.LOCAL_LOGIN_TESTING === 'true' &&
+process.env.NODE_ENV === 'development' &&
+e && typeof e === 'object' && 'code' in e
+? String(e.code) : undefined
+}));
   send(res,status,{error:e instanceof ApiError?e.message:'Request could not be completed'});
  } finally {c.release();}
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
-server.listen(Number(process.env.PORT ?? 3000),'0.0.0.0');
+server.listen(Number(process.env.PORT ?? 3000),'127.0.0.1');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>{void pool.end();}));
