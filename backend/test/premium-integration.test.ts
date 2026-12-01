@@ -16,6 +16,8 @@ test('Premium deposit lifecycle', async () => {
       ...process.env,
       DATABASE_URL: process.env.TEST_RUNTIME_DATABASE_URL??url,
       PORT: String(port),
+      NODE_ENV: 'development',
+      DEVELOPMENT_EDITION_ENABLED: 'true',
       SYNTHETIC_REQUESTS_ENABLED: 'true'
     },
     stdio: 'ignore'
@@ -207,6 +209,20 @@ test('Premium deposit lifecycle', async () => {
       sendPayload, bob
     )).status, 404);
 
+    await pool.query(
+      "UPDATE provider_rates SET rate=NULL, enabled=false WHERE provider='Bank'"
+    );
+    const unavailable = await api(
+      'send-money-requests', 'POST',
+      sendPayload, alice
+    );
+    assert.equal(unavailable.status, 409);
+    assert.equal(unavailable.body.error, 'Provider rate unavailable');
+
+    await pool.query(
+      "UPDATE provider_rates SET rate=30, fee_aed=0, min_aed=1, max_aed=1000, enabled=true WHERE provider='Bank'"
+    );
+
     const send = await api(
       'send-money-requests', 'POST',
       sendPayload, alice
@@ -241,6 +257,11 @@ test('Premium deposit lifecycle', async () => {
     assert.equal(sendReview.body.status, 'successful');
     assert.equal(sendReview.body.postingEnabled, false);
     assert.equal(sendReview.body.payoutEnabled, false);
+    const previewEvents = await pool.query(
+      'SELECT delta_minor FROM dev_balance_events WHERE idempotency_key IN ($1,$2) ORDER BY delta_minor DESC',
+      [successId, sendId]
+    );
+    assert.deepEqual(previewEvents.rows.map(row => Number(row.delta_minor)), [10000, -5000]);
 
     assert.equal((await api(
       'admin/send-money-requests', 'PATCH',
