@@ -16,6 +16,8 @@ test('Premium deposit lifecycle', async () => {
       ...process.env,
       DATABASE_URL: process.env.TEST_RUNTIME_DATABASE_URL??url,
       PORT: String(port),
+      NODE_ENV: 'development',
+      DEVELOPMENT_EDITION_ENABLED: 'true',
       SYNTHETIC_REQUESTS_ENABLED: 'true'
     },
     stdio: 'ignore'
@@ -183,6 +185,9 @@ test('Premium deposit lifecycle', async () => {
 
     console.log('Successful synthetic deposit: PASS');
 
+    assert.equal((await api(
+      'dev/account', 'GET', undefined, alice
+    )).body.developmentBalanceMinor, '10000');
 
     const beneficiary = await api(
       'beneficiaries', 'POST',
@@ -206,6 +211,24 @@ test('Premium deposit lifecycle', async () => {
       'send-money-requests', 'POST',
       sendPayload, bob
     )).status, 404);
+
+    await pool.query(
+      "UPDATE provider_rates SET rate=NULL, enabled=false WHERE provider='Bank'"
+    );
+    const unavailableRate = await api(
+      'send-money-requests', 'POST',
+      sendPayload, alice
+    );
+    assert.equal(unavailableRate.status, 409);
+    assert.equal(unavailableRate.body.error, 'Provider rate unavailable');
+
+    assert.equal((await api(
+      'admin/provider-rates', 'PUT',
+      {
+        provider: 'Bank', rate: '30', fee_aed: '0',
+        min_aed: '1', max_aed: '1000', enabled: true, logo_url: null
+      }, admin
+    )).status, 200);
 
     const send = await api(
       'send-money-requests', 'POST',
@@ -241,6 +264,14 @@ test('Premium deposit lifecycle', async () => {
     assert.equal(sendReview.body.status, 'successful');
     assert.equal(sendReview.body.postingEnabled, false);
     assert.equal(sendReview.body.payoutEnabled, false);
+    const previewEvents = await pool.query(
+      'SELECT delta_minor FROM dev_balance_events WHERE idempotency_key IN ($1,$2) ORDER BY delta_minor DESC',
+      [successId, sendId]
+    );
+    assert.deepEqual(previewEvents.rows.map(row => Number(row.delta_minor)), [10000, -5000]);
+    assert.equal((await api(
+      'dev/account', 'GET', undefined, alice
+    )).body.developmentBalanceMinor, '5000');
 
     assert.equal((await api(
       'admin/send-money-requests', 'PATCH',

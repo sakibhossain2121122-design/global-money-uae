@@ -45,6 +45,7 @@ const server = createServer(async (req,res) => {
    if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
    if(path.endsWith('register')) {
+    if(process.env.GM204_PILOT_AUTH_ENABLED==='true')throw new ApiError(503,'Use invited sample registration');
     const hash=await hashPassword(pass);
     const inserted=await c.query('INSERT INTO customers(email,password_hash,name) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',[mail,hash,text(b.name)]);
     if(inserted.rowCount) {actor=inserted.rows[0].id;await audit('account.register');}
