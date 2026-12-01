@@ -185,6 +185,9 @@ test('Premium deposit lifecycle', async () => {
 
     console.log('Successful synthetic deposit: PASS');
 
+    assert.equal((await api(
+      'dev/account', 'GET', undefined, alice
+    )).body.developmentBalanceMinor, '10000');
 
     const beneficiary = await api(
       'beneficiaries', 'POST',
@@ -212,16 +215,20 @@ test('Premium deposit lifecycle', async () => {
     await pool.query(
       "UPDATE provider_rates SET rate=NULL, enabled=false WHERE provider='Bank'"
     );
-    const unavailable = await api(
+    const unavailableRate = await api(
       'send-money-requests', 'POST',
       sendPayload, alice
     );
-    assert.equal(unavailable.status, 409);
-    assert.equal(unavailable.body.error, 'Provider rate unavailable');
+    assert.equal(unavailableRate.status, 409);
+    assert.equal(unavailableRate.body.error, 'Provider rate unavailable');
 
-    await pool.query(
-      "UPDATE provider_rates SET rate=30, fee_aed=0, min_aed=1, max_aed=1000, enabled=true WHERE provider='Bank'"
-    );
+    assert.equal((await api(
+      'admin/provider-rates', 'PUT',
+      {
+        provider: 'Bank', rate: '30', fee_aed: '0',
+        min_aed: '1', max_aed: '1000', enabled: true, logo_url: null
+      }, admin
+    )).status, 200);
 
     const send = await api(
       'send-money-requests', 'POST',
@@ -262,6 +269,9 @@ test('Premium deposit lifecycle', async () => {
       [successId, sendId]
     );
     assert.deepEqual(previewEvents.rows.map(row => Number(row.delta_minor)), [10000, -5000]);
+    assert.equal((await api(
+      'dev/account', 'GET', undefined, alice
+    )).body.developmentBalanceMinor, '5000');
 
     assert.equal((await api(
       'admin/send-money-requests', 'PATCH',
