@@ -1,3 +1,10 @@
+# Isolated 2.0.4 staging path on the existing admin domain.
+[[redirects]]
+  from = "/gm204-api/v1/*"
+  to = "https://global-money-uae-staging-204.onrender.com/v1/:splat"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/v1/*"
     to = "https://global-money-uae-staging-api.onrender.com/v1/:splat"
