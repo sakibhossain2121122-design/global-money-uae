@@ -3,6 +3,7 @@ import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 import {development16} from './development16.ts';
+import {publicMobileAuth,publicMobilePaths} from './public-mobile-auth.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
@@ -40,7 +41,8 @@ const server = createServer(async (req,res) => {
   await c.query('BEGIN');
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
-  if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
+  if(method==='POST'&&publicMobilePaths.includes(path)){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const resultMobile=await publicMobileAuth({c,path,body:()=>body(req),audit});result=resultMobile.data;status=resultMobile.status;}
+  else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
   else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
    if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
