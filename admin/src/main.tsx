@@ -79,7 +79,7 @@ function App() {
  }
 
  const visibleRows=useMemo(()=>rows.filter(row=>{if(tab!=='transactions')return true;const value=String(row.created_at??row.updated_at??'').slice(0,10);return (!from||!value||value>=from)&&(!to||!value||value<=to);}),[rows,from,to,tab]);
- return <main><header><span className="mark">GM</span><div><h1>GLOBAL MONEY UAE</h1><p>RECONSTRUCTED 1.5.0 · CONTROL CENTRE</p></div><span className="stage">STAGING</span></header>
+ return <main><header><span className="mark">GM</span><div><h1>GLOBAL MONEY UAE</h1><p>2.0.4 · STAGING CONTROL CENTRE</p></div><span className="stage">STAGING</span></header>
  <aside role="status">Safety lock: real payments, wallet posting, identity uploads and payouts are disabled. No balances or rates are fabricated.</aside>
  {error&&<p role="alert" className="error">{error}</p>}
  {!token?<form className="login" onSubmit={e=>void signIn(e)}><h2>Administrator sign in</h2><label>Email<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form>:
@@ -121,6 +121,6 @@ function App() {
    </div>
  </td>}</tr>)}</tbody></table></div>}
  <p className="footnote">Read-only transaction data · records are never synthesized here · date filters apply to returned timestamps.</p></section></>}
- <footer>Admin sessions are held in memory only. Closing or reloading the page requires signing in again. Staging API: global-money-uae-staging-api.onrender.com</footer></main>;
+ <footer>Admin sessions are held in memory only. Closing or reloading the page requires signing in again. Staging API: global-money-uae-staging-204.onrender.com</footer></main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
