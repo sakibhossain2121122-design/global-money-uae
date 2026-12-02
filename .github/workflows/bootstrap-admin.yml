@@ -1,39 +1,34 @@
-
-name: Bootstrap First Admin
-
+name: GM204 Staging Admin Activation
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
-  group: global-money-uae-first-admin
+  group: gm204-staging-admin-activation
   cancel-in-progress: false
-
 jobs:
   bootstrap:
+    if: github.ref == 'refs/heads/ops/gm204-admin-activation'
+    environment: gm204-admin-activation
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: e135e2db0e693347afa880f79b69608ecb4f03fd
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: Install dependencies
+      - name: Install reviewed dependencies
         working-directory: backend
-        run: npm install
-
-      - name: Create first administrator
+        run: npm ci
+      - name: Validate bootstrap guards
+        working-directory: backend
+        run: node --test test/gm204-admin-bootstrap.test.ts
+      - name: Create isolated staging administrator
         working-directory: backend
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          ADMIN_NAME: ${{ secrets.ADMIN_NAME }}
-        run: node src/bootstrap-admin.ts
-  
+          GM204_STAGING_OWNER_DATABASE_URL: ${{ secrets.GM204_STAGING_OWNER_DATABASE_URL }}
+          GM204_STAGING_ADMIN_PASSWORD: ${{ secrets.GM204_STAGING_ADMIN_PASSWORD }}
+        run: node src/bootstrap-gm204-staging-admin.ts
