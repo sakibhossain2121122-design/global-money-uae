@@ -16,6 +16,7 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   if(sql.startsWith('SELECT * FROM development_control'))return {rows:[{maintenance,kyc_enabled:true,otp_enabled:true}]};
   if(sql.startsWith('SELECT id,name,uae_mobile FROM customers')){const entry=[...accounts.entries()].find(([,row])=>row.id===args[0]);return {rows:entry?[{id:entry[1].id,name:'Sample customer',uae_mobile:entry[0]}]:[]};}
   if(sql.startsWith('SELECT id,fixture,status,updated_at FROM dev_kyc')){assert.equal(args.length,1);return {rows:[{id:'sample-kyc',fixture:'SAMPLE-UAE-ID',status:'sample_under_review'}]};}
+  if(sql.startsWith('SELECT category,catalog_key,mime_type')){assert.match(sql,/WHERE enabled=true/);assert.match(sql,/octet_length/);assert.deepEqual(args,[]);return {rows:[{category:'uae',catalog_key:'sample',mime_type:'image/png',enabled:true,image:'c2FtcGxl'}]};}
   if(sql.startsWith('INSERT INTO customers')){const mobile=String(args[3]);if(accounts.has(mobile))return {rows:[]};const row={id:'sample-'+accounts.size,password_hash:String(args[1])};accounts.set(mobile,row);writes++;return {rows:[{id:row.id}]};}
   if(sql.startsWith('INSERT INTO dev_kyc')){writes++;return {rows:[]};}
   if(sql.startsWith('SELECT id,password_hash FROM customers')){assert.equal(args[1],true);const row=accounts.get(String(args[0]));return {rows:row?[row]:[]};}
@@ -91,6 +92,13 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   assert.match((originalLogin?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
   await assert.rejects(call('/v1/dev/auth/start'),denied(503));
   const customer={id:accounts.get('+971500000001')!.id,role:'customer'};
+  const logos=await call('/v1/catalog-logos',{},'GET',customer);
+  assert.deepEqual(logos?.data,[{category:'uae',catalog_key:'sample',mime_type:'image/png',enabled:true,image:'c2FtcGxl'}]);
+  await assert.rejects(call('/v1/catalog-logos',{},'GET'),denied(401));
+  await assert.rejects(call('/v1/catalog-logos',{},'GET',{id:'unknown',role:'customer'}),denied(403));
+  await assert.rejects(call('/v1/catalog-logos',{},'GET',{...customer,role:'admin'}),denied(403));
+  await assert.rejects(call('/v1/catalog-logos',{},'POST',customer),denied(503));
+  db='production';await assert.rejects(call('/v1/catalog-logos',{},'GET',customer),denied(503));db='gm204_staging';
   const dashboard=await call('/v1/dev/account',{},'GET',customer);
   assert.deepEqual(dashboard?.data,{development:true,synthetic:true,name:'Sample customer',uae_mobile:'+971500000001',control:{maintenance:false,otp_enabled:false,kyc_enabled:false,balance_enabled:false,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:null,unit:'DEV AED',spendable:false,kyc:{id:'sample-kyc',fixture:'SAMPLE-UAE-ID',status:'sample_under_review'},identityVerified:false,phoneVerified:false});
   await assert.rejects(call('/v1/dev/account',{},'GET',{id:'unknown',role:'customer'}),denied(403));
