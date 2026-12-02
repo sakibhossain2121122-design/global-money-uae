@@ -10,6 +10,15 @@ export async function premium15(ctx:Context):Promise<{data:unknown;status?:numbe
  const {c,path,method,user,body,audit}=ctx;
  if(path.startsWith('/v1/admin/')&&user.role!=='admin')throw new ApiError(403,'Forbidden');
  const query=async(sql:string,values:unknown[]=[]) => (await c.query(sql,values)).rows;
+ // Authenticated pilot quote: admin-configured reference only, no financial posting.
+ if(method==='GET'&&path==='/v1/rates'&&process.env.GM204_PILOT_AUTH_ENABLED==='true'){
+  if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'||process.env.SYNTHETIC_REQUESTS_ENABLED==='true')
+   throw new ApiError(503,'Pilot configuration unavailable');
+  const identity=(await query('SELECT current_database() AS db,current_user AS role'))[0];
+  if(identity?.db!=='gm204_staging'||identity?.role!=='gm_app')throw new ApiError(503,'Pilot database unavailable');
+  const row=(await query("SELECT value,updated_at FROM rates WHERE pair='AED/BDT'"))[0];
+  return {data:{pair:'AED/BDT',value:row?.value??null,updated_at:row?.updated_at??null,available:row?.value!=null,source:'admin_manual_staging',staging:true,postingEnabled:false,payoutEnabled:false}};
+ }
  if(method==='GET'&&path==='/v1/overview') {
   const rates=await query("SELECT pair,value,updated_at FROM rates WHERE pair='AED/BDT'");
   const fees=await query('SELECT service,fixed_aed,percent,enabled FROM service_fees ORDER BY service');

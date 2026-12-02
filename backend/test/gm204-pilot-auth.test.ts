@@ -112,3 +112,63 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   assert.equal(writes,11);
  }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
 });
+
+test('GM204 logo administration is isolated and requires admin and authorized image',async()=>{
+ const {logoManagement}=await import('../src/logo-management.ts');
+ const keys=['GM204_PILOT_AUTH_ENABLED','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED','NODE_ENV'] as const;
+ const before=keys.map(k=>process.env[k]);
+ let db='gm204_staging',role='gm_app',writes=0;
+ const events:string[]=[];
+ const c={query:async(sql:string,args:unknown[]=[])=>{
+  if(sql.startsWith('SELECT current_database'))return {rows:[{db,role}]};
+  if(sql.includes('FROM catalog_logos'))return {rows:[]};
+  if(sql.includes('INSERT INTO catalog_logos')){writes++;assert.equal(args[0],'bd');assert.equal(args[1],'bKash');assert.equal(args[3],'image/png');return {rows:[],rowCount:1};}
+  if(sql.includes('UPDATE catalog_logos')){writes++;return {rows:[],rowCount:1};}
+  throw Error('Unexpected SQL');
+ }} as unknown as PoolClient;
+ const call=(method='GET',body:Record<string,unknown>={},userRole='admin',path='/v1/admin/logos')=>logoManagement({c,path,method,user:{id:'test-admin',role:userRole},body:async()=>body,audit:async a=>{events.push(a);}});
+ const denied=(status:number)=>(e:unknown)=>typeof e==='object'&&e!==null&&'status' in e&&e.status===status;
+ const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=';
+ try{
+  Object.assign(process.env,{GM204_PILOT_AUTH_ENABLED:'true',DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false',NODE_ENV:'production'});
+  await assert.rejects(call('GET',{},'customer'),denied(403));
+  await assert.rejects(call('GET',{},'customer','/v1/catalog-logos'),denied(503));
+  db='other';await assert.rejects(call(),denied(503));db='gm204_staging';
+  role='gm204_owner';await assert.rejects(call(),denied(503));role='gm_app';
+  process.env.SYNTHETIC_REQUESTS_ENABLED='true';await assert.rejects(call(),denied(503));process.env.SYNTHETIC_REQUESTS_ENABLED='false';
+  process.env.DEVELOPMENT_EDITION_ENABLED='true';await assert.rejects(call(),denied(503));process.env.DEVELOPMENT_EDITION_ENABLED='false';
+  assert.deepEqual(await call(),{data:[]});
+  await assert.rejects(call('POST',{category:'bd',catalog_key:'bKash',image}),denied(400));
+  await assert.rejects(call('POST',{category:'bd',catalog_key:'bKash',image:'aGVsbG8=',authorized:true}),denied(400));
+  assert.equal(writes,0);
+  assert.deepEqual(await call('POST',{category:'bd',catalog_key:'bKash',image,authorized:true}),{data:{ok:true,staging:true}});
+  await call('PATCH',{category:'bd',catalog_key:'bKash',enabled:false});
+  assert.equal(writes,2);assert.deepEqual(events,['admin.logo.upload','admin.logo.toggle']);
+ }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
+});
+
+test('GM204 manual rate reflects saved configuration without enabling posting',async()=>{
+ const {premium15}=await import('../src/premium15.ts');
+ const keys=['GM204_PILOT_AUTH_ENABLED','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED'] as const;
+ const before=keys.map(k=>process.env[k]);
+ let db='gm204_staging',role='gm_app',value:string|null=null;
+ const c={query:async(sql:string)=>{
+  if(sql.startsWith('SELECT current_database'))return {rows:[{db,role}]};
+  if(sql.startsWith('SELECT value,updated_at FROM rates'))return {rows:value===null?[]:[{value,updated_at:'fixture-time'}]};
+  throw Error('Unexpected SQL; rate endpoint must be read only');
+ }} as unknown as PoolClient;
+ const call=()=>premium15({c,path:'/v1/rates',method:'GET',user:{id:'fixture-customer',role:'customer'},body:async()=>{throw Error('No body expected');},audit:async()=>{throw Error('No write expected');}});
+ const denied=(status:number)=>(e:unknown)=>typeof e==='object'&&e!==null&&'status' in e&&e.status===status;
+ try{
+  Object.assign(process.env,{GM204_PILOT_AUTH_ENABLED:'true',DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false'});
+  assert.deepEqual((await call())?.data,{pair:'AED/BDT',value:null,updated_at:null,available:false,source:'admin_manual_staging',staging:true,postingEnabled:false,payoutEnabled:false});
+  value='36.100000';
+  assert.deepEqual((await call())?.data,{pair:'AED/BDT',value:'36.100000',updated_at:'fixture-time',available:true,source:'admin_manual_staging',staging:true,postingEnabled:false,payoutEnabled:false});
+  value='35.900000';
+  assert.deepEqual((await call())?.data,{pair:'AED/BDT',value:'35.900000',updated_at:'fixture-time',available:true,source:'admin_manual_staging',staging:true,postingEnabled:false,payoutEnabled:false});
+  db='other';await assert.rejects(call(),denied(503));db='gm204_staging';
+  role='gm204_owner';await assert.rejects(call(),denied(503));role='gm_app';
+  process.env.SYNTHETIC_REQUESTS_ENABLED='true';await assert.rejects(call(),denied(503));process.env.SYNTHETIC_REQUESTS_ENABLED='false';
+  process.env.GM204_PILOT_AUTH_ENABLED='false';assert.equal(await call(),null);
+ }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
+});
