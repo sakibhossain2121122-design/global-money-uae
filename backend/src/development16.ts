@@ -3,12 +3,13 @@ import {randomInt,timingSafeEqual} from 'node:crypto';
 import {ApiError,text,email,uuid,password,hashPassword,verifyPassword,digest,token} from './security.ts';
 type Context={c:PoolClient;path:string;method:string|undefined;user:{id:string;role:string}|null;body:()=>Promise<Record<string,unknown>>;audit:(a:string,t?:string|null)=>Promise<void>};
 export async function development16({c,path,method,user,body,audit}:Context):Promise<{data:unknown;status?:number}|null>{
- if(!path.startsWith('/v1/dev/')&&!path.startsWith('/v1/admin/dev/'))return null;
+ if(!path.startsWith('/v1/dev/')&&!path.startsWith('/v1/admin/dev/')&&!(path==='/v1/catalog-logos'&&process.env.GM204_PILOT_AUTH_ENABLED==='true'))return null;
  // Compact APK compatibility: individually invited sample identities, never open enrollment.
  const pilot=process.env.GM204_PILOT_AUTH_ENABLED==='true';
  const pilotRoute=method==='POST'&&['/v1/dev/auth/register','/v1/dev/auth/login'].includes(path);
  const pilotDashboard=pilot&&method==='GET'&&path==='/v1/dev/account';
- const isolatedPilot=pilot&&(pilotRoute||pilotDashboard);
+ const pilotLogos=pilot&&method==='GET'&&path==='/v1/catalog-logos';
+ const isolatedPilot=pilot&&(pilotRoute||pilotDashboard||pilotLogos);
  const invitations=new Map<string,string>();
  if(pilot){
   // Fail closed if a deployment inadvertently enables other development or payment features.
@@ -48,6 +49,14 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
  }else if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
  const control=(await c.query('SELECT * FROM development_control WHERE id=true')).rows[0];
  if(path.startsWith('/v1/admin/')&&user?.role!=='admin')throw new ApiError(403,'Admin required');
+ if(pilotLogos){
+  if(!user)throw new ApiError(401,'Sign in required');
+  if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
+  const profile=(await c.query("SELECT id,name,uae_mobile FROM customers WHERE id=$1 AND role='customer' AND status='active' AND email LIKE '%.invalid'",[user.id])).rows[0];
+  if(!profile||!invitations.has(profile.uae_mobile))throw new ApiError(403,'Invited sample customer required');
+  const rows=await c.query("SELECT category,catalog_key,mime_type,enabled,updated_at,encode(image_data,'base64') AS image FROM catalog_logos WHERE enabled=true AND category IN ('uae','bd') AND mime_type IN ('image/png','image/jpeg','image/webp') AND octet_length(image_data) BETWEEN 1 AND 1048576 ORDER BY category,catalog_key LIMIT 20");
+  return {data:rows.rows};
+ }
  if(pilotDashboard){
   if(!user)throw new ApiError(401,'Sign in required');
   if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
