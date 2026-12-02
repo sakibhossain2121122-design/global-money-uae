@@ -18,12 +18,22 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   if(identity?.db!=='gm204_staging'||identity?.role!=='gm_app')
    throw new ApiError(503,'Pilot database unavailable');
   const configured=process.env.GM204_PILOT_INVITATIONS_JSON;
-  // Each invited number has a distinct high-entropy enrollment secret; legacy single invite still works.
-  let entries: unknown;
+  const additional=process.env.GM204_PILOT_ADDITIONAL_INVITATIONS_JSON;
+  // Append new invitations without reading, replacing or disclosing existing enrollment secrets.
+  // Malformed configuration or duplicate identities fail closed; neither list can override the other.
+  let entries: unknown[];
   try {
-   entries=configured===undefined
-    ? [[process.env.GM204_PILOT_MOBILE,process.env.GM204_ENROLLMENT_PASSWORD_SHA256]]
+   const legacyMobile=process.env.GM204_PILOT_MOBILE;
+   const legacyHash=process.env.GM204_ENROLLMENT_PASSWORD_SHA256;
+   const original: unknown=configured===undefined
+    ? (legacyMobile===undefined&&legacyHash===undefined?[]:[[legacyMobile,legacyHash]])
     : JSON.parse(configured);
+   const extra: unknown=additional===undefined?[]:JSON.parse(additional);
+   if(!Array.isArray(original)||!Array.isArray(extra)||
+      (configured!==undefined&&original.length===0)||
+      (additional!==undefined&&extra.length===0))
+    throw Error('Invalid invitation list');
+   entries=[...original,...extra];
   }catch{throw new ApiError(503,'Pilot configuration unavailable');}
   const hashes=new Set<string>();
   if(!Array.isArray(entries)||entries.length<1||entries.length>100)throw new ApiError(503,'Pilot configuration unavailable');
