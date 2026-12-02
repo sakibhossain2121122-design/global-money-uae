@@ -5,7 +5,7 @@ import {development16} from '../src/development16.ts';
 import {digest,verifyPassword} from '../src/security.ts';
 
 test('GM204 invitation is isolated, fails closed and preserves duplicate accounts',async()=>{
- const keys=['GM204_PILOT_AUTH_ENABLED','GM204_PILOT_MOBILE','GM204_ENROLLMENT_PASSWORD_SHA256','GM204_PILOT_INVITATIONS_JSON','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED','NODE_ENV'] as const;
+ const keys=['GM204_PILOT_AUTH_ENABLED','GM204_PILOT_MOBILE','GM204_ENROLLMENT_PASSWORD_SHA256','GM204_PILOT_INVITATIONS_JSON','GM204_PILOT_ADDITIONAL_INVITATIONS_JSON','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED','NODE_ENV'] as const;
  const before=keys.map(k=>process.env[k]);
  const pass='Synthetic-test-secret-only-1234567890';
  const form={mobile:'0500000001',name:'Sample customer',email:'',password:pass,confirmPassword:pass,fixture:'SAMPLE-UAE-ID',sampleOnly:true};
@@ -24,6 +24,7 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
  const denied=(status:number)=>(e:unknown)=>typeof e==='object'&&e!==null&&'status' in e&&e.status===status;
  try{
   delete process.env.GM204_PILOT_INVITATIONS_JSON;
+  delete process.env.GM204_PILOT_ADDITIONAL_INVITATIONS_JSON;
   Object.assign(process.env,{GM204_PILOT_AUTH_ENABLED:'false',GM204_PILOT_MOBILE:'+971500000001',GM204_ENROLLMENT_PASSWORD_SHA256:digest(pass),DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false',NODE_ENV:'production'});
   await assert.rejects(call(),denied(503));
   process.env.GM204_PILOT_AUTH_ENABLED='true';
@@ -67,5 +68,19 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
    assert.match((result?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
   }
   assert.equal(writes,7);
+  const third='Third-synthetic-enrollment-test-3456789';
+  const additionalKey='GM204_PILOT_ADDITIONAL_INVITATIONS_JSON';
+  for(const bad of ['not-json','{}',JSON.stringify([invites[0]]),JSON.stringify([['+971500000003',digest(pass)]])]){
+   process.env[additionalKey]=bad;await assert.rejects(call(),denied(503));
+  }
+  process.env[additionalKey]=JSON.stringify([['+971500000003',digest(third)]]);
+  const thirdForm={...form,mobile:'0500000003',password:third,confirmPassword:third};
+  assert.equal((await call(undefined,thirdForm))?.status,201);
+  assert.equal(accounts.size,3);
+  await assert.rejects(call(undefined,thirdForm),denied(409));
+  for(const [mobile,password] of [[form.mobile,pass],[other.mobile,second],[thirdForm.mobile,third]]){
+   assert.match(((await call('/v1/dev/auth/login',{mobile,password}))?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
+  }
+  assert.equal(writes,12);
  }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
 });
