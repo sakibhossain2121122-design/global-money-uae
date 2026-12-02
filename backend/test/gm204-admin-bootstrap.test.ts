@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 const script = fileURLToPath(new URL('../src/bootstrap-gm204-staging-admin.ts', import.meta.url));
 const host = 'dpg-dc7ih7gn74is73bb79gg-a.ohio-postgres.render.com';
-const base = 'postgresql://gm204_owner:fixture@' + host + '/gm204_staging';
+const base = 'postgresql://gm204_owner_v2:fixture@' + host + '/gm204_staging';
 const fixture = 'fixture-only-password-for-tests';
 for (const [label, url, password] of [
   ['missing URL', '', fixture],
@@ -13,7 +13,8 @@ for (const [label, url, password] of [
   ['weak password', base, 'short'],
   ['wrong host', base.replace(host, 'localhost'), fixture],
   ['wrong DB', base.replace('/gm204_staging', '/production'), fixture],
-  ['runtime role', base.replace('gm204_owner', 'gm_app'), fixture],
+  ['runtime role', base.replace('gm204_owner_v2', 'gm_app'), fixture],
+  ['old owner credential', base.replace('gm204_owner_v2', 'gm204_owner'), fixture],
   ['TLS override', base + '?sslmode=disable', fixture],
   ['wrong port', base.replace(host, host + ':5433'), fixture],
 ] as const) {
