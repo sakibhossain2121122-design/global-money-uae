@@ -3,7 +3,7 @@ import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 import {development16} from './development16.ts';
-import {registration204, unifiedRegistrationPath204} from './registration204.ts';
+import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
@@ -15,6 +15,26 @@ process.env.LOCAL_LOGIN_TESTING === 'true' &&
 process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
 process.env.NODE_ENV !== 'production' ? 10000 : 10,
 15*60000);
+const stagingLimits204 =
+  process.env.RENDER_SERVICE_NAME === 'global-money-uae-staging-204' &&
+  stagingRegistrationAllowed();
+
+const mobileLoginLimiter = new Limiter(60, 15*60000);
+const mobileRegisterLimiter = new Limiter(60, 15*60000);
+const emailAuthLimiter = new Limiter(60, 15*60000);
+const emailAccountLimiter = new Limiter(10, 15*60000);
+
+function allowAuth204(path:string, peer:string) {
+  if (!stagingLimits204) return authLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/login')
+    return mobileLoginLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/register')
+    return mobileRegisterLimiter.allow(peer);
+  if (path === '/v1/auth/login')
+    return emailAuthLimiter.allow(peer);
+  return authLimiter.allow(peer);
+}
+
 const dummyHash = await hashPassword(token());
 async function body(req: IncomingMessage, maxBytes = 16384): Promise<Record<string,unknown>> {
  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new ApiError(415,'JSON required');
@@ -42,11 +62,14 @@ const server = createServer(async (req,res) => {
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
   const mobilePath204=unifiedRegistrationPath204(path);
-  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
+  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
   else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
   else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
-   if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
+   if (!allowAuth204(path,req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
+   if(stagingLimits204 && path==='/v1/auth/login' &&
+      !emailAccountLimiter.allow(digest(mail)))
+     throw new ApiError(429,'Too many attempts');
    if(path.endsWith('register')) {
     if(process.env.GM204_PILOT_AUTH_ENABLED==='true')throw new ApiError(503,'Use invited sample registration');
     const hash=await hashPassword(pass);
