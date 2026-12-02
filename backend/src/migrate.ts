@@ -6,7 +6,7 @@ import { schemaSignature } from './schema-integrity.ts';
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL required');
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const registry = ['001_foundation.sql','002_payment_methods.sql','003_admin_controls.sql','004_premium_staging.sql','005_request_lifecycle.sql','006_request_status.sql','007_transaction_reference.sql','008_reference_history.sql','009_reconstructed_premium_ui.sql','010_development_edition.sql','011_provider_rates.sql','012_provider_rate_snapshot.sql',
-  '013_receiver_snapshot.sql','014_sample_qr.sql','015_sample_account_number.sql','016_sample_receipt_storage.sql','017_receipt_webp_support.sql','018_receipt_10mb.sql','019_logo_management.sql','020_customer_management.sql'];
+  '013_receiver_snapshot.sql','014_sample_qr.sql','015_sample_account_number.sql','016_sample_receipt_storage.sql','017_receipt_webp_support.sql','018_receipt_10mb.sql','019_logo_management.sql','020_customer_management.sql','021_registration_control.sql'];
 const migrations = await Promise.all(registry.map(async file => {
   const sql = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
   return { version: file.slice(0, 3), sql, checksum: createHash('sha256').update(sql).digest('hex') };

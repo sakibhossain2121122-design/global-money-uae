@@ -3,6 +3,7 @@ import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 import {development16} from './development16.ts';
+import {registration204, unifiedRegistrationPath204} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
@@ -40,7 +41,9 @@ const server = createServer(async (req,res) => {
   await c.query('BEGIN');
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
-  if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
+  const mobilePath204=unifiedRegistrationPath204(path);
+  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
+  else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
   else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
    if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
@@ -67,12 +70,13 @@ const server = createServer(async (req,res) => {
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
    const dev=await development16({c,path,method,user,body:()=>body(req),audit});
    if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'&&user.role!=='admin'&&method!=='GET'&&path!=='/v1/auth/logout'&&(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0].maintenance)throw new ApiError(503,'Development maintenance');
-   const logos=path==='/v1/catalog-logos'&&dev?undefined:await logoManagement({
+   const logos=await logoManagement({
  c,path,method,user,
  body:()=>body(req,1500000),audit
  });
  const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
-   if(premium){result=premium.data;status=premium.status??200;}
+   if(['/v1/admin/registration-settings','/v1/admin/registration-applications'].includes(path)){const r=await registration204({c,path,method,user,body:()=>body(req),audit});result=r.data;status=r.status;}
+   else if(premium){result=premium.data;status=premium.status??200;}
    else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
    else if(method==='GET' && path==='/v1/me') {
      result=(await c.query(

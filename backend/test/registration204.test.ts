@@ -1,0 +1,7 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mobile204,stagingRegistrationAllowed,registration204} from '../src/registration204.ts';
+import type {PoolClient} from 'pg';
+test('UAE aliases and invalid country',()=>{for(const v of ['0500000000','500000000','971500000000','+971 50 000 0000'])assert.equal(mobile204(v),'+971500000000');assert.throws(()=>mobile204('+8801700000000'));});
+test('off by default, financial gates required',()=>{assert.equal(stagingRegistrationAllowed({}),false);assert.equal(stagingRegistrationAllowed({GM204_ADMIN_REGISTRATION_ENABLED:'true',GM204_PILOT_AUTH_ENABLED:'true',DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false'}),true);});
+test('wrong database fails closed',async()=>{const prev={...process.env};Object.assign(process.env,{GM204_ADMIN_REGISTRATION_ENABLED:'true',GM204_PILOT_AUTH_ENABLED:'true',DEVELOPMENT_EDITION_ENABLED:'false',SYNTHETIC_REQUESTS_ENABLED:'false'});try{const c={query:async()=>({rows:[{db:'production',role:'gm_app'}]})} as unknown as PoolClient;await assert.rejects(registration204({c,path:'/v1/auth/mobile/register',method:'POST',body:async()=>({}),audit:async()=>{}}),{status:503});}finally{for(const k of ['GM204_ADMIN_REGISTRATION_ENABLED','GM204_PILOT_AUTH_ENABLED','DEVELOPMENT_EDITION_ENABLED','SYNTHETIC_REQUESTS_ENABLED']){if(prev[k]===undefined)delete process.env[k];else process.env[k]=prev[k];}}});
