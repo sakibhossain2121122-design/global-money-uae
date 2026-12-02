@@ -19,14 +19,20 @@ export async function logoManagement(
  if(path!=='/v1/admin/logos' &&
     path!=='/v1/catalog-logos') return undefined;
 
- if(process.env.NODE_ENV!=='development' ||
-    process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
-  throw new ApiError(404,'Logo management unavailable');
-
  const admin=path==='/v1/admin/logos';
-
+ const pilot=process.env.GM204_PILOT_AUTH_ENABLED==='true';
  if(admin && user.role!=='admin')
   throw new ApiError(403,'Forbidden');
+ if(pilot){
+  // Restore catalog-only admin controls in the isolated staging database.
+  // Never enable the rest of the development edition or financial features.
+  if(!admin||process.env.DEVELOPMENT_EDITION_ENABLED==='true'||process.env.SYNTHETIC_REQUESTS_ENABLED==='true')
+   throw new ApiError(503,'Pilot logo configuration unavailable');
+  const identity=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+  if(identity?.db!=='gm204_staging'||identity?.role!=='gm_app')
+   throw new ApiError(503,'Pilot database unavailable');
+ }else if(process.env.NODE_ENV!=='development'||process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
+  throw new ApiError(404,'Logo management unavailable');
 
  if(method==='GET'){
   const rows=await c.query(
