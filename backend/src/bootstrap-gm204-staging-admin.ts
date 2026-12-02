@@ -12,7 +12,7 @@ async function main() {
   if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
       url.hostname !== 'dpg-dc7ih7gn74is73bb79gg-a.ohio-postgres.render.com' ||
       (url.port && url.port !== '5432') ||
-      url.pathname !== '/gm204_staging' || url.username !== 'gm204_owner' ||
+      url.pathname !== '/gm204_staging' || url.username !== 'gm204_owner_v2' ||
       url.search || url.hash)
     throw new Error('Unexpected staging database target');
   const pool = new pg.Pool({connectionString: raw, ssl: {rejectUnauthorized: true}});
@@ -20,8 +20,8 @@ async function main() {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
-      const identity = (await c.query('SELECT current_database() AS db, current_user AS role')).rows[0];
-      if (identity.db !== 'gm204_staging' || identity.role !== 'gm204_owner')
+      const identity = (await c.query('SELECT current_database() AS db, current_user AS role, session_user AS login_role')).rows[0];
+      if (identity.db !== 'gm204_staging' || identity.role !== 'gm204_owner' || identity.login_role !== 'gm204_owner_v2')
         throw new Error('Database identity mismatch');
       await c.query('SELECT pg_advisory_xact_lock($1)', [48281001]);
       const existing = await c.query("SELECT id FROM customers WHERE role='admin' OR email=$1 LIMIT 1", [email]);
