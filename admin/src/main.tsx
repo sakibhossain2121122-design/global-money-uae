@@ -15,9 +15,10 @@ function App() {
  async function load(value=tab){const data=await api('admin/'+value);setRows(data);setTab(value);}
  return <main><header><span className="mark">GM</span><div><h1>GLOBAL MONEY UAE</h1><p>Administration • Restricted access</p></div></header>
  <aside>Financial services and identity-document uploads are disabled. Service not yet available.</aside>
+ <p><a href="/gm204/">Open 2.0.4 Staging Control Centre</a> — existing administration remains here.</p>
  {error && <p role="alert" className="error">{error}</p>}
  {!token ? <form onSubmit={e=>{e.preventDefault();void perform(async()=>{
-  const secret=password;setPassword('');const session=await api('auth/login','POST',{email,password:secret});
+  const secret=password;setPassword('');if(email.trim().toLowerCase()==='pilot-admin@example.invalid')throw new Error('Use the 2.0.4 Staging Control Centre link above for this account.');const session=await api('auth/login','POST',{email,password:secret});
   const user=await api('me','GET',undefined,session.token);
   if(user.role!=='admin'){await api('auth/logout','POST',{},session.token);throw new Error('Administrator access required.');}
   const data=await api('admin/users','GET',undefined,session.token);setToken(session.token);setRows(data);setEmail('');setTab('users');
