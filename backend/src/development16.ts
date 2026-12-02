@@ -49,11 +49,34 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
  }else if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
  const control=(await c.query('SELECT * FROM development_control WHERE id=true')).rows[0];
  if(path.startsWith('/v1/admin/')&&user?.role!=='admin')throw new ApiError(403,'Admin required');
+ async function approved204(id:string):Promise<boolean>{
+  if(process.env.GM204_ADMIN_REGISTRATION_ENABLED!=='true' ||
+     process.env.GM204_PILOT_AUTH_ENABLED!=='true' ||
+     process.env.DEVELOPMENT_EDITION_ENABLED!=='false' ||
+     process.env.SYNTHETIC_REQUESTS_ENABLED!=='false')
+    return false;
+
+  const r=await c.query(
+    `SELECT EXISTS(
+      SELECT 1 FROM customers u
+      JOIN gm204_registration_applications a
+      ON a.mobile=u.uae_mobile
+      WHERE u.id=$1
+      AND u.role='customer'
+      AND u.status='active'
+      AND a.status='approved'
+      AND u.email=(substring(u.uae_mobile from 2)
+      || '@gm204-pending.invalid')
+    ) AS approved`,[id]);
+
+  return r.rows[0]?.approved===true;
+ }
  if(pilotLogos){
   if(!user)throw new ApiError(401,'Sign in required');
   if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
   const profile=(await c.query("SELECT id,name,uae_mobile FROM customers WHERE id=$1 AND role='customer' AND status='active' AND email LIKE '%.invalid'",[user.id])).rows[0];
-  if(!profile||!invitations.has(profile.uae_mobile))throw new ApiError(403,'Invited sample customer required');
+  if(!profile||(!invitations.has(profile.uae_mobile)
+      && !await approved204(user.id)))throw new ApiError(403,'Invited sample customer required');
   const rows=await c.query("SELECT category,catalog_key,mime_type,enabled,updated_at,encode(image_data,'base64') AS image FROM catalog_logos WHERE enabled=true AND category IN ('uae','bd') AND mime_type IN ('image/png','image/jpeg','image/webp') AND octet_length(image_data) BETWEEN 1 AND 1048576 ORDER BY category,catalog_key LIMIT 20");
   return {data:rows.rows};
  }
@@ -61,7 +84,8 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   if(!user)throw new ApiError(401,'Sign in required');
   if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
   const profile=(await c.query("SELECT id,name,uae_mobile FROM customers WHERE id=$1 AND role='customer' AND status='active' AND email LIKE '%.invalid'",[user.id])).rows[0];
-  if(!profile||!invitations.has(profile.uae_mobile))throw new ApiError(403,'Invited sample customer required');
+  if(!profile||(!invitations.has(profile.uae_mobile)
+      && !await approved204(user.id)))throw new ApiError(403,'Invited sample customer required');
   const kyc=(await c.query('SELECT id,fixture,status,updated_at FROM dev_kyc WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1',[user.id])).rows[0]??null;
   return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:false,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:null,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
  }
