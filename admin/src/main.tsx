@@ -2,18 +2,21 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 type Row = Record<string,string>;
+const gm204 = /^\/gm204\/?$/.test(window.location.pathname);
+const apiPrefix = gm204 ? '/gm204-api/v1/' : '/v1/';
 function App() {
  const [token,setToken]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [tab,setTab]=useState('users'),[rows,setRows]=useState<Row[]>([]),[rate,setRate]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  async function api(path:string,method='GET',body?:unknown,bearer=token) {
-  const r=await fetch('/v1/'+path,{method,headers:{'Content-Type':'application/json',...(bearer?{Authorization:'Bearer '+bearer}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store'});
+  const r=await fetch(apiPrefix+path,{method,headers:{'Content-Type':'application/json',...(bearer?{Authorization:'Bearer '+bearer}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store'});
   if(!r.ok){if(r.status===401){setToken('');setRows([]);}throw new Error(r.status===403?'Administrator access required.':'Request failed ('+r.status+').');}
   return r.json();
  }
  async function perform(work:()=>Promise<void>) {setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}}
  async function load(value=tab){const data=await api('admin/'+value);setRows(data);setTab(value);}
- return <main><header><span className="mark">GM</span><div><h1>GLOBAL MONEY UAE</h1><p>Administration • Restricted access</p></div></header>
+ return <main><header><span className="mark">GM</span><div><h1>GLOBAL MONEY UAE</h1><p>{gm204?'Administration • 2.0.4 staging':'Administration • Restricted access'}</p></div></header>
+ {gm204&&<aside>GM204 private staging only. Existing admin service remains separate. No real payments, identity verification or wallet posting.</aside>}
  <aside>Financial services and identity-document uploads are disabled. Service not yet available.</aside>
  {error && <p role="alert" className="error">{error}</p>}
  {!token ? <form onSubmit={e=>{e.preventDefault();void perform(async()=>{
@@ -26,6 +29,6 @@ function App() {
  <section><h2>{tab}</h2>{tab==='rates'&&<form onSubmit={e=>{e.preventDefault();void perform(async()=>{await api('admin/rates','PUT',{value:rate});setRate('');await load();});}}><p>Internal AED/BDT configuration only. Customer rates remain unavailable.</p><label>Rate<input inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,6})?" value={rate} required onChange={e=>setRate(e.target.value)}/></label><button disabled={busy}>Save configuration</button></form>}
  {rows.length===0?<p>No records.</p>:<div className="table"><table><thead><tr>{Object.keys(rows[0]).map(key=><th key={key}>{key}</th>)}{['users','support'].includes(tab)&&<th>Action</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id??i}>{Object.keys(rows[0]).map(key=><td key={key}>{String(row[key]??'—')}</td>)}{tab==='users'&&<td><button disabled={busy} onClick={()=>void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='active'?'suspended':'active'});await load();})}>{row.status==='active'?'Suspend':'Activate'}</button></td>}{tab==='support'&&<td><select disabled={busy} aria-label="Ticket status" value={row.status} onChange={e=>{const status=e.target.value;void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status});await load();});}}>{['open','in_progress','closed'].map(status=><option key={status}>{status}</option>)}</select></td>}</tr>)}</tbody></table></div>}
  <p>Most recent 100 records. Transactions are read only.</p></section></>}
- <footer>Tokens stay in memory. Closing or reloading this page requires signing in again.</footer></main>;
+ <footer>{gm204?'GM204 staging API • ':''}Tokens stay in memory. Closing or reloading this page requires signing in again.</footer></main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
