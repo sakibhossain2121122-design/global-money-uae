@@ -25,9 +25,17 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
     ? [[process.env.GM204_PILOT_MOBILE,process.env.GM204_ENROLLMENT_PASSWORD_SHA256]]
     : JSON.parse(configured);
   }catch{throw new ApiError(503,'Pilot configuration unavailable');}
+  // A separate append-only configuration permits inviting additional sample users
+  // without copying or replacing the existing invitation list.
+  let additional: unknown=[];
+  try {
+   if(process.env.GM204_PILOT_ADDITIONAL_INVITATIONS_JSON!==undefined)
+    additional=JSON.parse(process.env.GM204_PILOT_ADDITIONAL_INVITATIONS_JSON);
+  }catch{throw new ApiError(503,'Pilot configuration unavailable');}
+  if(!Array.isArray(entries)||!Array.isArray(additional)||entries.length<1||
+     entries.length+additional.length>100)throw new ApiError(503,'Pilot configuration unavailable');
   const hashes=new Set<string>();
-  if(!Array.isArray(entries)||entries.length<1||entries.length>100)throw new ApiError(503,'Pilot configuration unavailable');
-  for(const entry of entries){
+  for(const entry of [...entries,...additional]){
    if(!Array.isArray(entry)||entry.length!==2||typeof entry[0]!=='string'||typeof entry[1]!=='string'||
       !/^\+9715[024568][0-9]{7}$/.test(entry[0])||!/^[0-9a-f]{64}$/.test(entry[1])||
       invitations.has(entry[0])||hashes.has(entry[1]))
