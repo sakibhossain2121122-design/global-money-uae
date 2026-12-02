@@ -14,13 +14,15 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
  const c={query:async(sql:string,args:unknown[]=[])=>{
   if(sql.startsWith('SELECT current_database'))return {rows:[{db,role}]};
   if(sql.startsWith('SELECT * FROM development_control'))return {rows:[{maintenance,kyc_enabled:true,otp_enabled:true}]};
+  if(sql.startsWith('SELECT id,name,uae_mobile FROM customers')){const entry=[...accounts.entries()].find(([,row])=>row.id===args[0]);return {rows:entry?[{id:entry[1].id,name:'Sample customer',uae_mobile:entry[0]}]:[]};}
+  if(sql.startsWith('SELECT id,fixture,status,updated_at FROM dev_kyc')){assert.equal(args.length,1);return {rows:[{id:'sample-kyc',fixture:'SAMPLE-UAE-ID',status:'sample_under_review'}]};}
   if(sql.startsWith('INSERT INTO customers')){const mobile=String(args[3]);if(accounts.has(mobile))return {rows:[]};const row={id:'sample-'+accounts.size,password_hash:String(args[1])};accounts.set(mobile,row);writes++;return {rows:[{id:row.id}]};}
   if(sql.startsWith('INSERT INTO dev_kyc')){writes++;return {rows:[]};}
   if(sql.startsWith('SELECT id,password_hash FROM customers')){assert.equal(args[1],true);const row=accounts.get(String(args[0]));return {rows:row?[row]:[]};}
   if(sql.startsWith('INSERT INTO sessions')){writes++;assert.match(String(args[0]),/^[0-9a-f]{64}$/);return {rows:[]};}
   throw Error('Unexpected SQL');
  }} as unknown as PoolClient;
- const call=(path='/v1/dev/auth/register',body:Record<string,unknown>=form,method='POST')=>development16({c,path,method,user:null,body:async()=>body,audit:async()=>{}});
+ const call=(path='/v1/dev/auth/register',body:Record<string,unknown>=form,method='POST',user:{id:string;role:string}|null=null)=>development16({c,path,method,user,body:async()=>body,audit:async()=>{}});
  const denied=(status:number)=>(e:unknown)=>typeof e==='object'&&e!==null&&'status' in e&&e.status===status;
  try{
   delete process.env.GM204_PILOT_INVITATIONS_JSON;
@@ -32,7 +34,7 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   role='gm204_owner';await assert.rejects(call(),denied(503));role='gm_app';
   process.env.SYNTHETIC_REQUESTS_ENABLED='true';await assert.rejects(call(),denied(503));process.env.SYNTHETIC_REQUESTS_ENABLED='false';
   await assert.rejects(call('/v1/dev/auth/start'),denied(503));
-  await assert.rejects(call('/v1/dev/account',{},'GET'),denied(503));
+  await assert.rejects(call('/v1/dev/account',{},'GET'),denied(401));
   await assert.rejects(call(undefined,{...form,mobile:'0500000002'}),denied(403));
   await assert.rejects(call(undefined,{...form,password:'Different-Synthetic-Pass-12345',confirmPassword:'Different-Synthetic-Pass-12345'}),denied(403));
   await assert.rejects(call(undefined,{...form,sampleOnly:false}),denied(400));
@@ -88,6 +90,17 @@ test('GM204 invitation is isolated, fails closed and preserves duplicate account
   const originalLogin=await call('/v1/dev/auth/login',{mobile:form.mobile,password:pass});
   assert.match((originalLogin?.data as {token:string}).token,/^[A-Za-z0-9_-]{43}$/);
   await assert.rejects(call('/v1/dev/auth/start'),denied(503));
+  const customer={id:accounts.get('+971500000001')!.id,role:'customer'};
+  const dashboard=await call('/v1/dev/account',{},'GET',customer);
+  assert.deepEqual(dashboard?.data,{development:true,synthetic:true,name:'Sample customer',uae_mobile:'+971500000001',control:{maintenance:false,otp_enabled:false,kyc_enabled:false,balance_enabled:false,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:null,unit:'DEV AED',spendable:false,kyc:{id:'sample-kyc',fixture:'SAMPLE-UAE-ID',status:'sample_under_review'},identityVerified:false,phoneVerified:false});
+  await assert.rejects(call('/v1/dev/account',{},'GET',{id:'unknown',role:'customer'}),denied(403));
+  await assert.rejects(call('/v1/dev/account',{},'GET',{...customer,role:'admin'}),denied(403));
+  process.env.GM204_PILOT_INVITATIONS_JSON=JSON.stringify([invites[1]]);
+  await assert.rejects(call('/v1/dev/account',{},'GET',customer),denied(403));
+  process.env.GM204_PILOT_INVITATIONS_JSON=original;
+  for(const path of ['/v1/dev/payment-accounts','/v1/dev/kyc','/v1/admin/dev/balances'])await assert.rejects(call(path,{},'GET',customer),denied(503));
+  await assert.rejects(call('/v1/dev/account',{},'POST',customer),denied(503));
+  db='production';await assert.rejects(call('/v1/dev/account',{},'GET',customer),denied(503));db='gm204_staging';
   assert.equal(writes,11);
  }finally{keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
 });
