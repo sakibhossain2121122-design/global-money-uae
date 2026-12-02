@@ -6,7 +6,7 @@
     "start": "node src/server.ts",
     "migrate": "node src/migrate.ts",
     "bootstrap-admin": "node src/bootstrap-admin.ts",
-    "test": "node src/security.test.ts && node src/premium.test.ts && node test/gm204-pilot-auth.test.ts",
+    "test": "node src/security.test.ts && node src/premium.test.ts && node test/gm204-pilot-auth.test.ts && node test/gm204-admin-bootstrap.test.ts",
     "test:migrations": "node test/migrations-premium.test.ts",
     "typecheck": "tsc --noEmit",
     "test:integration": "node test/integration.test.ts",
