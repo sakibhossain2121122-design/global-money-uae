@@ -231,10 +231,10 @@ else->t("Staging service unavailable. Please try again later.","স্টেজ�
         Scaffold(containerColor=Mist,bottomBar={if(signedIn)NavigationBar(containerColor=Color.White){
             listOf(Triple("Home","হোম","⌂"),Triple("History","ইতিহাস","≡"),Triple("Support","সহায়তা","?"),Triple("Profile","প্রোফাইল","○")).forEach{(en,bengali,icon)->NavigationBarItem(selected=page==en,onClick={if(!busy)navigate(en)},enabled=!busy,icon={Text(icon,fontSize=23.sp)},label={Text(t(en,bengali))})}
         }}){padding->
-            if(phase=="Splash")Box(Modifier.fillMaxSize().background(Navy),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Monogram(76);Spacer(Modifier.height(24.dp));Text("GLOBAL MONEY UAE",color=Color.White,fontWeight=FontWeight.Bold,letterSpacing=2.sp);Text("VERSION 2.0.4",color=Gold,fontSize=11.sp)}}
+            if(phase=="Splash")Box(Modifier.fillMaxSize().background(Navy),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Monogram(76);Spacer(Modifier.height(24.dp));Text("GLOBAL MONEY UAE",color=Color.White,fontWeight=FontWeight.Bold,letterSpacing=2.sp);Text("VERSION 2.4.0",color=Gold,fontSize=11.sp)}}
             else Column(Modifier.fillMaxSize().padding(padding)){
                 Row(Modifier.fillMaxWidth().background(if(!signedIn)Navy else Color.White).padding(horizontal=22.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-                    Monogram(30);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GLOBAL MONEY",color=if(signedIn)Navy else Color.White,fontWeight=FontWeight.ExtraBold,letterSpacing=1.sp,fontSize=14.sp);Text("UAE  •  VERSION 2.0.4",color=if(signedIn)Ink else Gold,fontSize=9.sp,letterSpacing=1.sp)}
+                    Monogram(30);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GLOBAL MONEY",color=if(signedIn)Navy else Color.White,fontWeight=FontWeight.ExtraBold,letterSpacing=1.sp,fontSize=14.sp);Text("UAE  •  VERSION 2.4.0",color=if(signedIn)Ink else Gold,fontSize=9.sp,letterSpacing=1.sp)}
                     TextButton(onClick={bn=!bn},enabled=!busy){Text(if(bn)"English" else "বাংলা",color=if(signedIn)Emerald else Gold)}
                 }
                 Column(Modifier.weight(1f).verticalScroll(scroll).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -1492,7 +1492,7 @@ OutlinedButton(onClick={page="SampleKyc"},enabled=!busy,modifier=Modifier.fillMa
                         }
                     }
                     Surface(shape=RoundedCornerShape(12.dp),color=Color(0xFFE7EEE8)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text(t("VERSION 2.0.4 • STAGING","ভার্সন ২.০.৩ • স্টেজিং"),fontSize=10.sp,fontWeight=FontWeight.ExtraBold,color=Emerald,letterSpacing=1.sp)
+                        Text(t("VERSION 2.4.0 • STAGING","ভার্সন ২.৪.০ • স্টেজিং"),fontSize=10.sp,fontWeight=FontWeight.ExtraBold,color=Emerald,letterSpacing=1.sp)
                         Text(t("Private Pilot. Payment Gateway Awaiting Activation. Simulated services only.","পেমেন্ট গেটওয়ে: সক্রিয়করণের অপেক্ষায়। শুধু পরীক্ষামূলক সেবা।"),fontSize=11.sp,color=Ink,lineHeight=17.sp)
                     }}
                     Spacer(Modifier.height(6.dp))
