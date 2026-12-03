@@ -92,7 +92,7 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/sample-receipt','/v1/staging-methods'];
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
    const gm240=gm240Paths.includes(path) && await gm240Gate(c);
    if(gm240 && !path.startsWith('/v1/admin/')){
      if(user.role!=='customer')throw new ApiError(403,'Customer required');
@@ -467,7 +467,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
 
 
 } else if (method === 'POST' && path === '/v1/send-money-requests') {
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   if (user.role !== 'customer')
@@ -544,7 +544,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'customer')
     throw new ApiError(403,'Customer access required');
 
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   result=(await c.query(
@@ -577,7 +577,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   const b=await body(req);
@@ -604,6 +604,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
+  if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
 
@@ -618,8 +619,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
     throw new ApiError(409,'Invalid status transition');
 
   if(next==='successful'){
-    if(process.env.NODE_ENV!=='development' ||
-       process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
+    if(!gm240 && (process.env.NODE_ENV!=='development' || process.env.DEVELOPMENT_EDITION_ENABLED!=='true'))
       throw new ApiError(503,'Preview debit unavailable');
 
     const control=(await c.query(
