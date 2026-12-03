@@ -45,7 +45,11 @@ assert application.attrib[ns + 'allowBackup'] == 'false'
 assert application.attrib[ns + 'usesCleartextTraffic'] == 'false'
 ui = (root / 'app/src/main/java/com/globalmoney/uae/demo/MainActivity.kt').read_text()
 assert 'DEMO' not in ui and '2,450' not in ui and 'sampleTransactions' not in ui
-assert 'Service not yet available.' in ui and '—' in ui
+assert 'Staging service unavailable. Please try again later.' in ui
+assert 'Payment methods unavailable' in ui
+assert 'Financial services are disabled.' in ui
+assert 'Test receipts only' in ui
+assert '—' in ui
 assert 'বাংলা' in ui
 assert application.find('activity').attrib[ns + 'exported'] == 'true'
 jar = root / 'gradle/wrapper/gradle-wrapper.jar'
