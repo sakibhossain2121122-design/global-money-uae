@@ -2,9 +2,11 @@ import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 type Row = Record<string, unknown>;
-const tabs = ['users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit'] as const;
+const tabs = ['registration-settings','registration-applications','users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit'] as const;
 
 const labels: Record<string,string> = {
+ 'registration-settings':'Registration Control',
+ 'registration-applications':'Registration Approval',
  users:'Customers',
  support:'Support',
  transactions:'Transactions',
@@ -95,6 +97,40 @@ function App() {
  {(tab==='payment-methods'?['id','name','display_order']:tab==='payment-accounts'?['payment_method_id','label','test_reference']:['name','code']).map(k=><label key={k}>{k.replaceAll('_',' ')}<input required value={form[k]??''} disabled={k==='id'||(tab==='payment-methods'&&!form.id)} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
  <label><input type="checkbox" checked={form[tab==='payment-methods'?'staging_enabled':'enabled']==='true'} onChange={e=>setForm({...form,[tab==='payment-methods'?'staging_enabled':'enabled']:String(e.target.checked)})}/>Enable for staging catalogue / synthetic requests</label>
  <button disabled={busy||(tab==='payment-methods'&&!form.id)}>Save staging configuration</button><p>Neutral labels only. UAE references must start TEST-. Never enter real banking credentials. These controls cannot enable real payments.</p></form>}
+ {tab==='registration-settings'&&rows.length>0&&
+ <div className="editor">
+ <h3>Staging Registration Control</h3>
+ <p>{rows[0].enabled===true?'Registration OPEN':'Registration CLOSED'}</p>
+ <button disabled={busy} onClick={()=>void perform(async()=>{
+ await api('admin/registration-settings','PATCH',{enabled:rows[0].enabled!==true});
+ await load();
+ })}>{rows[0].enabled===true?'Close Registration':'Open Registration'}</button>
+ </div>}
+ {tab==='registration-applications'&&
+ <div className="editor">
+ {rows.filter(r=>r.status==='pending').map(r=>
+ <div key={String(r.id)}>
+ <p>{String(r.name)} — {String(r.mobile)}</p>
+ <button disabled={busy} onClick={()=>{
+ if(window.confirm('Approve this reviewed sample account?'))
+ void perform(async()=>{
+ await api('admin/registration-applications','PATCH',{
+ id:r.id,status:'approved',reviewConfirmed:true
+ });
+ await load();
+ });
+ }}>Approve</button>
+ <button disabled={busy} onClick={()=>{
+ if(window.confirm('Reject this application?'))
+ void perform(async()=>{
+ await api('admin/registration-applications','PATCH',{
+ id:r.id,status:'rejected'
+ });
+ await load();
+ });
+ }}>Reject</button>
+ </div>)}
+ </div>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
  {visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table-wrap"><table><thead><tr>{Object.keys(visibleRows[0]).map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{Object.entries(row).map(([key,value])=><td key={key}>{value===null?'—':key==='status'&&value==='successful'?'Successful (Staging)':String(value)}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined} onClick={()=>void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();})}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
  {requestTab&&<td className="actions">
