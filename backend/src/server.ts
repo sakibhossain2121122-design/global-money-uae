@@ -93,7 +93,8 @@ const server = createServer(async (req,res) => {
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
    const dev=await development16({c,path,method,user,body:()=>body(req),audit});
    if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'&&user.role!=='admin'&&method!=='GET'&&path!=='/v1/auth/logout'&&(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0].maintenance)throw new ApiError(503,'Development maintenance');
-   const logos=await logoManagement({
+   const logos=dev && path==='/v1/catalog-logos'
+ ? undefined : await logoManagement({
  c,path,method,user,
  body:()=>body(req,1500000),audit
  });

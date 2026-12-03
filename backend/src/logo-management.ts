@@ -19,7 +19,23 @@ export async function logoManagement(
  if(path!=='/v1/admin/logos' &&
     path!=='/v1/catalog-logos') return undefined;
 
- if(process.env.NODE_ENV!=='development' ||
+ const stagingLogo =
+    path==='/v1/admin/logos' &&
+    process.env.RENDER_SERVICE_NAME==='global-money-uae-staging-204' &&
+    process.env.GM204_ADMIN_REGISTRATION_ENABLED==='true' &&
+    process.env.GM204_PILOT_AUTH_ENABLED==='true' &&
+    process.env.DEVELOPMENT_EDITION_ENABLED==='false' &&
+    process.env.SYNTHETIC_REQUESTS_ENABLED==='false';
+
+ if(stagingLogo){
+   if(user.role!=='admin')
+     throw new ApiError(403,'Forbidden');
+   const r=await c.query(
+     'SELECT current_database() AS db,current_user AS role');
+   if(r.rows[0]?.db!=='gm204_staging' ||
+      r.rows[0]?.role!=='gm_app')
+     throw new ApiError(503,'Staging database unavailable');
+ }else if(process.env.NODE_ENV!=='development' ||
     process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
   throw new ApiError(404,'Logo management unavailable');
 
