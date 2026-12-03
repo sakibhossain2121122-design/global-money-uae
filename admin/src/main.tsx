@@ -67,10 +67,12 @@ function App() {
    setReceipt(null);
    await perform(async()=>{
      const data=await api('admin/sample-receipt','POST',{id:row.id});
-     if(data.sampleOnly!==true || typeof data.image!=='string' || !data.image || !/^[A-Za-z0-9+/=]+$/.test(data.image)) throw new Error('Sample receipt unavailable');
+     if(data.sampleOnly!==true || typeof data.image!=='string' || !data.image) throw new Error('Sample receipt unavailable');
+     const image=data.image.replace(/\s/g,'');
+     if(!image || image.length>4*Math.ceil(5*1024*1024/3) || !/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length%4!==0) throw new Error('Invalid sample receipt encoding');
      const mime=String(data.sample_receipt_mime);
      if(!['image/png','image/jpeg','image/webp'].includes(mime)) throw new Error('Invalid receipt format');
-     setReceipt({id:String(row.id),src:'data:'+mime+';base64,'+data.image});
+     setReceipt({id:String(row.id),src:'data:'+mime+';base64,'+image});
    });
  }
  function askReference(row:Row,edit=false) {
@@ -148,7 +150,7 @@ function App() {
    </div>
  </td>}</tr>)}</tbody></table></div>}
  <p className="footnote">Up to 100 recent records per API response. Transaction records are read-only. No real money movement.</p></section></>}
- {token&&tab==='deposit-requests'&&receipt&&<div role="dialog" aria-modal="true" aria-label="Uploaded receipt" style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.85)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}><div style={{background:'#fff',color:'#111',padding:16,borderRadius:12,maxWidth:650,width:'100%',maxHeight:'95vh',overflow:'auto'}}><h2>Uploaded Receipt</h2><p>Staging - Sample Only</p><p>Request: {receipt.id}</p><img src={receipt.src} alt="Uploaded sample receipt" style={{width:'100%',maxHeight:'65vh',objectFit:'contain'}}/><button onClick={()=>setReceipt(null)}>Close Receipt</button></div></div>}
+ {token&&tab==='deposit-requests'&&receipt&&<div role="dialog" aria-modal="true" aria-label="Uploaded receipt" style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.85)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}><div style={{background:'#fff',color:'#111',padding:16,borderRadius:12,maxWidth:650,width:'100%',maxHeight:'95vh',overflow:'auto'}}><h2>Uploaded Receipt</h2><p>Staging - Sample Only</p><p>Request: {receipt.id}</p><img src={receipt.src} alt="Uploaded sample receipt" onError={()=>{setReceipt(null);setError('Sample receipt image could not be displayed');}} style={{width:'100%',maxHeight:'65vh',objectFit:'contain'}}/><button onClick={()=>setReceipt(null)}>Close Receipt</button></div></div>}
  <footer>Admin sessions are held in memory only. Closing or reloading the page requires signing in again. Staging API: global-money-uae-staging-204.onrender.com</footer></main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
