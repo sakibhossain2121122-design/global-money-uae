@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {randomInt,timingSafeEqual} from 'node:crypto';
 import {ApiError,text,email,uuid,password,hashPassword,verifyPassword,digest,token} from './security.ts';
 type Context={c:PoolClient;path:string;method:string|undefined;user:{id:string;role:string}|null;body:()=>Promise<Record<string,unknown>>;audit:(a:string,t?:string|null)=>Promise<void>};
@@ -11,6 +12,12 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
  const pilotLogos=pilot&&method==='GET'&&path==='/v1/catalog-logos';
  const isolatedPilot=pilot&&(pilotRoute||pilotDashboard||pilotLogos);
  const invitations=new Map<string,string>();
+ if(method==='GET' && path==='/v1/dev/payment-accounts' && await gm240Gate(c)){
+   if(!user)throw new ApiError(401,'Sign in required');
+   if(user.role!=='customer')throw new ApiError(403,'Customer required');
+   await gm240Customer(c,user.id);
+   return {data:(await c.query("SELECT a.id,a.payment_method_id,a.label,a.test_reference,a.sample_qr_enabled,regexp_replace(a.sample_account_number,'^TEST-','GM-') AS sample_account_number FROM staging_payment_accounts a JOIN payment_methods m ON m.id=a.payment_method_id WHERE a.enabled=true AND m.staging_enabled=true AND m.enabled=false ORDER BY a.label")).rows};
+ }
  if(pilot){
   // Fail closed if a deployment inadvertently enables other development or payment features.
   if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'||process.env.SYNTHETIC_REQUESTS_ENABLED==='true')
@@ -87,7 +94,9 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   if(!profile||(!invitations.has(profile.uae_mobile)
       && !await approved204(user.id)))throw new ApiError(403,'Invited sample customer required');
   const kyc=(await c.query('SELECT id,fixture,status,updated_at FROM dev_kyc WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1',[user.id])).rows[0]??null;
-  return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:false,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:null,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
+  const addMoney=process.env.GM204_STAGING_ADD_MONEY_ENABLED==='true' && await approved204(user.id) && await gm240Gate(c);
+  const previewBalance=addMoney && control.balance_enabled===true ? (await c.query('SELECT coalesce(sum(delta_minor),0)::text AS minor FROM dev_balance_events WHERE customer_id=$1',[user.id])).rows[0].minor : null;
+  return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:addMoney && control.balance_enabled===true,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:previewBalance,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
  }
  if(path.startsWith('/v1/dev/auth/')){
   if(control.maintenance||(!control.otp_enabled&&['/v1/dev/auth/start','/v1/dev/auth/verify'].includes(path)))throw new ApiError(503,'Synthetic authentication disabled');
