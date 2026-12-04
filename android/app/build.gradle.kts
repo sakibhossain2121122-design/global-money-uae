@@ -8,12 +8,12 @@ android {
     compileSdk = 35
     buildToolsVersion = "34.0.0"
     defaultConfig {
-        applicationId = "com.globalmoney.uae.demo"
+        applicationId = "com.globalmoney.uae.demo.preview300"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "2.4.0"
-        val apiUrl = providers.gradleProperty("API_BASE_URL").orElse("https://global-money-uae-staging-api.onrender.com").get()
+        versionCode = 50
+        versionName = "3.0.0"
+        val apiUrl = providers.gradleProperty("API_BASE_URL").orElse("https://global-money-uae-staging-204.onrender.com").get()
         require(apiUrl.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?"))) { "API_BASE_URL must be an HTTPS origin" }
         buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
