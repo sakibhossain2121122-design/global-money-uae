@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {randomInt,timingSafeEqual} from 'node:crypto';
 import {ApiError,text,email,uuid,password,hashPassword,verifyPassword,digest,token} from './security.ts';
 type Context={c:PoolClient;path:string;method:string|undefined;user:{id:string;role:string}|null;body:()=>Promise<Record<string,unknown>>;audit:(a:string,t?:string|null)=>Promise<void>};
@@ -10,7 +11,132 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
  const pilotDashboard=pilot&&method==='GET'&&path==='/v1/dev/account';
  const pilotLogos=pilot&&method==='GET'&&path==='/v1/catalog-logos';
  const isolatedPilot=pilot&&(pilotRoute||pilotDashboard||pilotLogos);
+
+ // GM260: isolated sample KYC routes.
+ const gm260KycRoute =
+  path==='/v1/dev/kyc' ||
+  path==='/v1/admin/dev/kyc';
+
+ if(pilot && gm260KycRoute &&
+    process.env.GM260_SAMPLE_KYC_ENABLED==='true'){
+
+  if(process.env.GM204_ADMIN_REGISTRATION_ENABLED!=='true' ||
+     process.env.DEVELOPMENT_EDITION_ENABLED!=='false' ||
+     process.env.SYNTHETIC_REQUESTS_ENABLED!=='false')
+   throw new ApiError(503,'Sample KYC unavailable');
+
+  const ident=(await c.query(
+   'SELECT current_database() AS db,current_user AS role'
+  )).rows[0];
+
+  if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+   throw new ApiError(503,'Sample database unavailable');
+
+  if(!user)
+   throw new ApiError(401,'Sign in required');
+
+  const settings=(await c.query(
+   'SELECT maintenance,kyc_enabled FROM development_control WHERE id=true'
+  )).rows[0];
+
+  if(settings?.maintenance!==false ||
+     settings?.kyc_enabled!==true)
+   throw new ApiError(503,'Sample KYC unavailable');
+
+  if(path==='/v1/admin/dev/kyc'){
+   if(user.role!=='admin')
+    throw new ApiError(403,'Admin required');
+
+   if(method==='GET'){
+    return {data:(await c.query(
+     `SELECT k.id,k.customer_id,k.fixture,k.status,
+      k.created_at,k.updated_at,c.name,c.uae_mobile
+      FROM dev_kyc k
+      JOIN customers c ON c.id=k.customer_id
+      ORDER BY k.created_at DESC LIMIT 100`
+    )).rows};
+   }
+
+   if(method==='PATCH'){
+    const b=await body();
+    const id=uuid(b.id);
+
+    if(!['sample_verified','sample_rejected']
+       .includes(String(b.status)))
+     throw new ApiError(400,'Invalid sample status');
+
+    const r=await c.query(
+     `UPDATE dev_kyc SET status=$1,
+      reviewed_by=$2,updated_at=now()
+      WHERE id=$3 AND status='sample_under_review'
+      RETURNING id`,
+     [b.status,user.id,id]
+    );
+
+    if(!r.rowCount)
+     throw new ApiError(409,'Pending sample required');
+
+    await audit('gm260.sample.kyc.review',id);
+
+    return {data:{
+     ok:true,
+     sampleOnly:true,
+     identityVerified:false
+    }};
+   }
+  }
+
+  if(path==='/v1/dev/kyc' && method==='POST'){
+   if(user.role!=='customer')
+    throw new ApiError(403,'Customer required');
+
+   const eligible=await c.query(
+    `SELECT id FROM customers
+     WHERE id=$1 AND role='customer'
+     AND status='active'
+     AND email LIKE '%.invalid'`,
+    [user.id]
+   );
+
+   if(!eligible.rowCount)
+    throw new ApiError(403,'Preview customer required');
+
+   const b=await body();
+
+   if(Object.keys(b).some(k=>k!=='fixture') ||
+      !['SAMPLE-UAE-ID','SAMPLE-PASSPORT']
+      .includes(String(b.fixture)))
+    throw new ApiError(400,'Built-in sample required');
+
+   const r=await c.query(
+    `INSERT INTO dev_kyc(customer_id,fixture)
+     VALUES($1,$2)
+     ON CONFLICT DO NOTHING RETURNING id`,
+    [user.id,b.fixture]
+   );
+
+   if(!r.rowCount)
+    throw new ApiError(409,'Sample already under review');
+
+   await audit('gm260.sample.kyc.submit',r.rows[0].id);
+
+   return {status:201,data:{
+    id:r.rows[0].id,
+    sampleOnly:true,
+    identityVerified:false
+   }};
+  }
+
+  throw new ApiError(404,'Sample route unavailable');
+ }
+
  const invitations=new Map<string,string>();
+ if(method==='GET' && path==='/v1/dev/payment-accounts' && await gm240Gate(c)){
+   if(!user)throw new ApiError(401,'Sign in required');
+   if(user.role!=='customer')throw new ApiError(403,'Customer required');
+   await gm240Customer(c,user.id);
+   return {data:(await c.query("SELECT a.id,a.payment_method_id,a.label,a.test_reference,a.sample_qr_enabled,regexp_replace(a.sample_account_number,'^TEST-','GM-') AS sample_account_number FROM staging_payment_accounts a JOIN payment_methods m ON m.id=a.payment_method_id WHERE a.enabled=true AND m.staging_enabled=true AND m.enabled=false ORDER BY a.label")).rows};
+ }
  if(pilot){
   // Fail closed if a deployment inadvertently enables other development or payment features.
   if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'||process.env.SYNTHETIC_REQUESTS_ENABLED==='true')
@@ -49,11 +175,63 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
  }else if(process.env.DEVELOPMENT_EDITION_ENABLED!=='true')throw new ApiError(503,'Development edition disabled');
  const control=(await c.query('SELECT * FROM development_control WHERE id=true')).rows[0];
  if(path.startsWith('/v1/admin/')&&user?.role!=='admin')throw new ApiError(403,'Admin required');
+ async function approved204(id:string):Promise<boolean>{
+  if(process.env.GM204_ADMIN_REGISTRATION_ENABLED!=='true' ||
+     process.env.GM204_PILOT_AUTH_ENABLED!=='true' ||
+     process.env.DEVELOPMENT_EDITION_ENABLED!=='false' ||
+     process.env.SYNTHETIC_REQUESTS_ENABLED!=='false')
+    return false;
+
+  const r=await c.query(
+    `SELECT EXISTS(
+      SELECT 1 FROM customers u
+      JOIN gm204_registration_applications a
+      ON a.mobile=u.uae_mobile
+      WHERE u.id=$1
+      AND u.role='customer'
+      AND u.status='active'
+      AND a.status='approved'
+      AND u.email=(substring(u.uae_mobile from 2)
+      || '@gm204-pending.invalid')
+    ) AS approved`,[id]);
+
+  return r.rows[0]?.approved===true;
+ }
+
+ async function preview260(id:string):Promise<boolean>{
+  if(process.env.GM260_AUTO_PREVIEW_REGISTRATION!=='true' ||
+     process.env.GM204_ADMIN_REGISTRATION_ENABLED!=='true' ||
+     process.env.GM204_PILOT_AUTH_ENABLED!=='true' ||
+     process.env.DEVELOPMENT_EDITION_ENABLED!=='false' ||
+     process.env.SYNTHETIC_REQUESTS_ENABLED!=='false')
+   return false;
+
+  const ident=(await c.query(
+   'SELECT current_database() AS db,current_user AS role'
+  )).rows[0];
+
+  if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+   return false;
+
+  const r=await c.query(
+   `SELECT EXISTS(
+     SELECT 1 FROM customers
+     WHERE id=$1
+     AND role='customer'
+     AND status='active'
+     AND email=(substring(uae_mobile from 2)
+       || '@gm260-preview.invalid')
+   ) AS allowed`,[id]);
+
+  return r.rows[0]?.allowed===true;
+ }
  if(pilotLogos){
   if(!user)throw new ApiError(401,'Sign in required');
   if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
   const profile=(await c.query("SELECT id,name,uae_mobile FROM customers WHERE id=$1 AND role='customer' AND status='active' AND email LIKE '%.invalid'",[user.id])).rows[0];
-  if(!profile||!invitations.has(profile.uae_mobile))throw new ApiError(403,'Invited sample customer required');
+  if(!profile||(!invitations.has(profile.uae_mobile)
+      && !await approved204(user.id)
+      && !await preview260(user.id)))throw new ApiError(403,'Invited sample customer required');
   const rows=await c.query("SELECT category,catalog_key,mime_type,enabled,updated_at,encode(image_data,'base64') AS image FROM catalog_logos WHERE enabled=true AND category IN ('uae','bd') AND mime_type IN ('image/png','image/jpeg','image/webp') AND octet_length(image_data) BETWEEN 1 AND 1048576 ORDER BY category,catalog_key LIMIT 20");
   return {data:rows.rows};
  }
@@ -61,9 +239,13 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
   if(!user)throw new ApiError(401,'Sign in required');
   if(user.role!=='customer')throw new ApiError(403,'Invited sample customer required');
   const profile=(await c.query("SELECT id,name,uae_mobile FROM customers WHERE id=$1 AND role='customer' AND status='active' AND email LIKE '%.invalid'",[user.id])).rows[0];
-  if(!profile||!invitations.has(profile.uae_mobile))throw new ApiError(403,'Invited sample customer required');
+  if(!profile||(!invitations.has(profile.uae_mobile)
+      && !await approved204(user.id)
+      && !await preview260(user.id)))throw new ApiError(403,'Invited sample customer required');
   const kyc=(await c.query('SELECT id,fixture,status,updated_at FROM dev_kyc WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1',[user.id])).rows[0]??null;
-  return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:false,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:null,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
+  const addMoney=process.env.GM204_STAGING_ADD_MONEY_ENABLED==='true' && await approved204(user.id) && await gm240Gate(c);
+  const previewBalance=addMoney && control.balance_enabled===true ? (await c.query('SELECT coalesce(sum(delta_minor),0)::text AS minor FROM dev_balance_events WHERE customer_id=$1',[user.id])).rows[0].minor : null;
+  return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:addMoney && control.balance_enabled===true,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:previewBalance,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
  }
  if(path.startsWith('/v1/dev/auth/')){
   if(control.maintenance||(!control.otp_enabled&&['/v1/dev/auth/start','/v1/dev/auth/verify'].includes(path)))throw new ApiError(503,'Synthetic authentication disabled');

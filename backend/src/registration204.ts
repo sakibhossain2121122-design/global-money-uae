@@ -66,6 +66,28 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
   if(!consent||pass!==b.confirmPassword)throw new ApiError(400,'Consent and matching passwords required');
   if(!limits.allow(digest(mobile)))throw new ApiError(429,'Try again later');
   const hash=await hashPassword(pass);
+  if(process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true' && !legacy){
+   const r=await c.query(
+    `INSERT INTO customers(email,password_hash,name,uae_mobile)
+     VALUES($1,$2,$3,$4)
+     ON CONFLICT DO NOTHING RETURNING id`,
+    [mobile.slice(1)+'@gm260-preview.invalid',hash,name,mobile]
+   );
+   if(!r.rowCount)
+    throw new ApiError(409,'Account unavailable; use existing login');
+
+   await audit('gm260.preview.customer.created',r.rows[0].id);
+
+   return {status:201,data:{
+    ok:true,
+    accountCreated:true,
+    reviewRequired:false,
+    customerId:r.rows[0].id,
+    phoneVerified:false,
+    identityVerified:false,
+    financialServicesEnabled:false
+   }};
+  }
   // Identical public response on duplicate; no existing credential changed.
   const r=await c.query('INSERT INTO gm204_registration_applications(mobile,name,password_hash) SELECT $1,$2,$3 WHERE NOT EXISTS(SELECT 1 FROM customers WHERE uae_mobile=$1) ON CONFLICT DO NOTHING RETURNING id',[mobile,name,hash]);
   if(r.rowCount)await audit('registration.application.created',r.rows[0].id);

@@ -3,7 +3,8 @@ import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 import {development16} from './development16.ts';
-import {registration204, unifiedRegistrationPath204} from './registration204.ts';
+import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
+import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
@@ -15,6 +16,26 @@ process.env.LOCAL_LOGIN_TESTING === 'true' &&
 process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
 process.env.NODE_ENV !== 'production' ? 10000 : 10,
 15*60000);
+const stagingLimits204 =
+  process.env.RENDER_SERVICE_NAME === 'global-money-uae-staging-204' &&
+  stagingRegistrationAllowed();
+
+const mobileLoginLimiter = new Limiter(60, 15*60000);
+const mobileRegisterLimiter = new Limiter(60, 15*60000);
+const emailAuthLimiter = new Limiter(60, 15*60000);
+const emailAccountLimiter = new Limiter(10, 15*60000);
+
+function allowAuth204(path:string, peer:string) {
+  if (!stagingLimits204) return authLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/login')
+    return mobileLoginLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/register')
+    return mobileRegisterLimiter.allow(peer);
+  if (path === '/v1/auth/login')
+    return emailAuthLimiter.allow(peer);
+  return authLimiter.allow(peer);
+}
+
 const dummyHash = await hashPassword(token());
 async function body(req: IncomingMessage, maxBytes = 16384): Promise<Record<string,unknown>> {
  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new ApiError(415,'JSON required');
@@ -42,11 +63,14 @@ const server = createServer(async (req,res) => {
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
   const mobilePath204=unifiedRegistrationPath204(path);
-  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
+  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
   else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
   else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
-   if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
+   if (!allowAuth204(path,req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
+   if(stagingLimits204 && path==='/v1/auth/login' &&
+      !emailAccountLimiter.allow(digest(mail)))
+     throw new ApiError(429,'Too many attempts');
    if(path.endsWith('register')) {
     if(process.env.GM204_PILOT_AUTH_ENABLED==='true')throw new ApiError(503,'Use invited sample registration');
     const hash=await hashPassword(pass);
@@ -68,9 +92,16 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
+   const gm240=gm240Paths.includes(path) && await gm240Gate(c);
+   if(gm240 && !path.startsWith('/v1/admin/')){
+     if(user.role!=='customer')throw new ApiError(403,'Customer required');
+     await gm240Customer(c,user.id);
+   }
    const dev=await development16({c,path,method,user,body:()=>body(req),audit});
    if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'&&user.role!=='admin'&&method!=='GET'&&path!=='/v1/auth/logout'&&(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0].maintenance)throw new ApiError(503,'Development maintenance');
-   const logos=await logoManagement({
+   const logos=dev && path==='/v1/catalog-logos'
+ ? undefined : await logoManagement({
  c,path,method,user,
  body:()=>body(req,1500000),audit
  });
@@ -80,7 +111,16 @@ const server = createServer(async (req,res) => {
    else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
    else if(method==='GET' && path==='/v1/me') {
      result=(await c.query(
-       'SELECT id,name,email,uae_mobile,status,role,customer_care_name FROM customers WHERE id=$1',
+       `SELECT c.id,c.name,c.email,c.uae_mobile,
+c.status,c.role,c.customer_care_name,
+COALESCE(
+ (SELECT k.status FROM dev_kyc k
+  WHERE k.customer_id=c.id
+  ORDER BY k.created_at DESC,k.id DESC LIMIT 1),
+ 'unverified'
+) AS preview_kyc_status,
+false AS identity_verified
+FROM customers c WHERE c.id=$1`,
        [actor]
      )).rows[0];
    }
@@ -189,16 +229,14 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   path === '/v1/deposit-requests' ||
   path === '/v1/deposit-requests/gallery'
 )) {
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   if (user.role !== 'customer')
     throw new ApiError(403,'Customer access required');
 
   const b = await body(req,
-    path === '/v1/deposit-requests/gallery' &&
-    process.env.NODE_ENV === 'development' &&
-    process.env.DEVELOPMENT_EDITION_ENABLED === 'true'
+    path === '/v1/deposit-requests/gallery' && (gm240 || (process.env.NODE_ENV === 'development' && process.env.DEVELOPMENT_EDITION_ENABLED === 'true'))
       ? 16 * 1024 * 1024 : 16384);
   if(!/^[0-9]{1,6}(\.[0-9]{1,2})?$/.test(String(b.amountAed)))throw new ApiError(400,'Exact decimal amount required');
   const amount = Number(b.amountAed);
@@ -215,8 +253,8 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
     throw new ApiError(400,'Synthetic fixture required');
 
   const pm = await c.query(
-    'SELECT id FROM payment_methods WHERE id=$1 AND enabled=false AND staging_enabled=true',
-    [methodId]
+    'SELECT m.id FROM payment_methods m WHERE m.id=$1 AND m.enabled=false AND m.staging_enabled=true AND (NOT $2::boolean OR EXISTS (SELECT 1 FROM staging_payment_accounts a WHERE a.payment_method_id=m.id AND a.enabled=true))',
+    [methodId,gm240]
   );
   if (!pm.rowCount)
     throw new ApiError(400,'Invalid payment method');
@@ -228,19 +266,16 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   let galleryMime: string | null = null;
 
   if (galleryUpload) {
-    if (
-      process.env.NODE_ENV !== 'development' ||
-      process.env.DEVELOPMENT_EDITION_ENABLED !== 'true'
-    ) throw new ApiError(503,'Gallery test disabled');
+    if (!gm240 && (process.env.NODE_ENV !== 'development' || process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')) throw new ApiError(503,'Gallery test disabled');
 
     const encoded = b.receiptImage;
 
     if (typeof encoded !== 'string' ||
-        encoded.length > 4 * Math.ceil(10 * 1024 * 1024 / 3))
+        encoded.length > 4 * Math.ceil(5 * 1024 * 1024 / 3))
       throw new ApiError(400,'Invalid sample image');
 
     const bytes = Buffer.from(encoded,'base64');
-    if (bytes.length > 10 * 1024 * 1024)
+    if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024)
       throw new ApiError(413,'Sample image too large');
 
     const detected = await fileTypeFromBuffer(bytes).catch(() => undefined);
@@ -300,7 +335,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
-  if (process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')
+  if (!gm240 && process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')
     throw new ApiError(503,'Sample receipts disabled');
 
   const b = await body(req);
@@ -342,7 +377,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   const b=await body(req);
@@ -357,7 +392,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
     throw new ApiError(400,'Valid test TRX ID required');
 
   const found=await c.query(
-    `SELECT status FROM deposit_requests
+    `SELECT status,customer_id FROM deposit_requests
      WHERE id=$1 AND fixture_only=true
      FOR UPDATE`,[id]
   );
@@ -365,6 +400,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
+  if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
 
@@ -394,10 +430,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   );
 
   if (
-    next === 'successful' &&
-    process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
-    process.env.NODE_ENV === 'development' &&
-    process.env.SYNTHETIC_REQUESTS_ENABLED === 'true'
+    next === 'successful' && (gm240 || (process.env.DEVELOPMENT_EDITION_ENABLED === 'true' && process.env.NODE_ENV === 'development' && process.env.SYNTHETIC_REQUESTS_ENABLED === 'true'))
   ) {
     const control = (await c.query(
       'SELECT balance_enabled FROM development_control WHERE id=true FOR SHARE'
@@ -443,7 +476,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
 
 
 } else if (method === 'POST' && path === '/v1/send-money-requests') {
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   if (user.role !== 'customer')
@@ -520,7 +553,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'customer')
     throw new ApiError(403,'Customer access required');
 
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   result=(await c.query(
@@ -553,7 +586,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
-  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
     throw new ApiError(503,'Synthetic requests disabled');
 
   const b=await body(req);
@@ -580,6 +613,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
+  if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
 
@@ -594,8 +628,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
     throw new ApiError(409,'Invalid status transition');
 
   if(next==='successful'){
-    if(process.env.NODE_ENV!=='development' ||
-       process.env.DEVELOPMENT_EDITION_ENABLED!=='true')
+    if(!gm240 && (process.env.NODE_ENV!=='development' || process.env.DEVELOPMENT_EDITION_ENABLED!=='true'))
       throw new ApiError(503,'Preview debit unavailable');
 
     const control=(await c.query(
