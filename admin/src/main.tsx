@@ -2,7 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 type Row = Record<string, unknown>;
-const tabs = ['users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','balances','logos'] as const;
+const tabs = ['users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','registration-applications','balances','logos'] as const;
 
 const labels: Record<string,string> = {
  users:'Customers',
@@ -10,7 +10,7 @@ const labels: Record<string,string> = {
  transactions:'Transactions',
  pricing:'Rates & fees',
  'payment-methods':'Payment methods', 'payment-accounts':'UAE accounts', 'payout-banks':'Bangladesh banks', audit:'Audit trail',
- 'provider-rates':'Provider rates', registration:'Registration settings', balances:'Wallet balances', logos:'Logo management',
+ 'provider-rates':'Provider rates', registration:'Registration settings', 'registration-applications':'Registration approval', balances:'Wallet balances', logos:'Logo management',
  'deposit-requests':'Add Money',
  'send-money-requests':'Send Money'
 };
@@ -25,7 +25,7 @@ function App() {
   return response.json();
  }
  async function perform(work:()=>Promise<void>) {setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}}
- async function load(value:Tab=tab){setRows([]);setTab(value);setForm({});if(['registration','balances','logos'].includes(value))return;const data=await api('admin/'+value);if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
+ async function load(value:Tab=tab){setRows([]);setTab(value);setForm({});if(['balances','logos'].includes(value))return;const data=await api('admin/'+(value==='registration'?'registration-settings':value));if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
  async function signIn(e:React.FormEvent){e.preventDefault();await perform(async()=>{const secret=password;setPassword('');const session=await api('auth/login','POST',{email,password:secret},'');const user=await api('me','GET',undefined,session.token);if(user.role!=='admin'){await api('auth/logout','POST',{},session.token);throw new Error('Administrator access required.');}const data=await api('admin/users','GET',undefined,session.token);setToken(session.token);setRows(data);setTab('users');setEmail('');});}
 
  const requestTab = tab==='deposit-requests' ||
@@ -105,7 +105,49 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='registration'?<p>Public registration is not enabled. Current access is invitation-only. UAE-only open enrollment and optional real OTP require a separately tested backend. Target: UAE +971 only, no total account cap, OTP off until a provider is integrated. No reset or hard-delete control is provided.</p>:tab==='balances'?<p>Wallet posting and balance adjustments are disabled. Existing ledger records are preserved. No balance is fabricated.</p>:tab==='logos'?<p>Logo uploads are unavailable in the current pilot. Existing catalog records are preserved. Do not upload personal documents or unapproved brand assets.</p>:visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table table-wrap"><table><thead><tr>{columns.map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{columns.map(key=><td key={key}>{row[key]==null?'—':key==='status'&&row[key]==='successful'?'Successful (Staging)':String(row[key])}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined||row.role!=='customer'} onClick={()=>{if(window.confirm('Change this customer status? Account and history will be preserved.'))void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();});}}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
+ {tab==='registration'?<div className="editor">
+<h3>Staging Registration Control</h3>
+<p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
+{typeof rows[0]?.enabled==='boolean'?<>
+<p>Registration: {rows[0].enabled===true?'OPEN':'CLOSED'}</p>
+<button disabled={busy} onClick={()=>void perform(async()=>{
+ await api('admin/registration-settings','PATCH',{
+ enabled:rows[0].enabled!==true
+ });
+ await load();
+})}>{rows[0].enabled===true?'Close Registration':'Open Staging Registration'}</button>
+</>:<p>Registration status unavailable. Refresh before making changes.</p>}
+</div>:tab==='registration-applications'?<div className="editor">
+<h3>Registration Approval</h3>
+<p>Review authorized staging applications only.</p>
+{rows.length===0&&<p>No applications returned.</p>}
+{rows.map((r,i)=><div key={String(r.id??i)}
+style={{padding:12,borderBottom:'1px solid #ddd'}}>
+<p>{String(r.name??'—')}</p>
+<p>{String(r.mobile??'—')}</p>
+<p>Status: {String(r.status??'Unavailable')}</p>
+<button disabled={busy||r.status!=='pending'}
+onClick={()=>{
+if(window.confirm('Confirm independent review of this sample application?'))
+void perform(async()=>{
+await api('admin/registration-applications','PATCH',{
+id:r.id,status:'approved',reviewConfirmed:true
+});
+await load();
+});
+}}>Approve Sample Account</button>
+<button disabled={busy||r.status!=='pending'}
+onClick={()=>{
+if(window.confirm('Reject this application?'))
+void perform(async()=>{
+await api('admin/registration-applications','PATCH',{
+id:r.id,status:'rejected'
+});
+await load();
+});
+}}>Reject</button>
+</div>)}
+</div>:tab==='balances'?<p>Wallet posting and balance adjustments are disabled. Existing ledger records are preserved. No balance is fabricated.</p>:tab==='logos'?<p>Logo uploads are unavailable in the current pilot. Existing catalog records are preserved. Do not upload personal documents or unapproved brand assets.</p>:visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table table-wrap"><table><thead><tr>{columns.map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{columns.map(key=><td key={key}>{row[key]==null?'—':key==='status'&&row[key]==='successful'?'Successful (Staging)':String(row[key])}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined||row.role!=='customer'} onClick={()=>{if(window.confirm('Change this customer status? Account and history will be preserved.'))void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();});}}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
  {requestTab&&<td className="actions">
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><span>Review actions unavailable in private pilot.</span>
    {false&&['pending','under_review'].includes(String(row.status))&&<>
