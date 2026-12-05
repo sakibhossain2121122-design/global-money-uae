@@ -2,7 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 type Row = Record<string, unknown>;
-const tabs = ['users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','registration-applications','balances','logos'] as const;
+const tabs = ['users','support','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','registration-applications','dev/kyc','balances','logos'] as const;
 
 const labels: Record<string,string> = {
  users:'Customers',
@@ -10,7 +10,7 @@ const labels: Record<string,string> = {
  transactions:'Transactions',
  pricing:'Rates & fees',
  'payment-methods':'Payment methods', 'payment-accounts':'UAE accounts', 'payout-banks':'Bangladesh banks', audit:'Audit trail',
- 'provider-rates':'Provider rates', registration:'Registration settings', 'registration-applications':'Registration approval', balances:'Wallet balances', logos:'Logo management',
+ 'provider-rates':'Provider rates', registration:'Registration settings', 'registration-applications':'Registration approval', 'dev/kyc':'Sample KYC', balances:'Wallet balances', logos:'Logo management',
  'deposit-requests':'Add Money',
  'send-money-requests':'Send Money'
 };
@@ -146,6 +146,28 @@ id:r.id,status:'rejected'
 await load();
 });
 }}>Reject</button>
+</div>)}
+</div>:tab==='dev/kyc'?<div className="editor">
+<h3>Sample KYC Management</h3>
+<p>Built-in test fixtures only. No real identity verification.</p>
+{rows.length===0&&<p>No sample applications returned.</p>}
+{rows.map((r,i)=><div key={String(r.id??i)}
+style={{padding:12,borderBottom:'1px solid #ddd'}}>
+<p>{String(r.name??'Unavailable')}</p>
+<p>Fixture: {String(r.fixture??'Unavailable')}</p>
+<p>Status: {String(r.status??'Unavailable')}</p>
+{['sample_verified','sample_rejected'].map(status=>
+<button key={status}
+disabled={busy||r.status!=='sample_under_review'}
+onClick={()=>{
+if(window.confirm('Confirm sample review only?'))
+void perform(async()=>{
+await api('admin/dev/kyc','PATCH',{id:r.id,status});
+await load();
+});
+}}>
+{status==='sample_verified'?'Approve Sample':'Reject Sample'}
+</button>)}
 </div>)}
 </div>:tab==='balances'?<p>Wallet posting and balance adjustments are disabled. Existing ledger records are preserved. No balance is fabricated.</p>:tab==='logos'?<p>Logo uploads are unavailable in the current pilot. Existing catalog records are preserved. Do not upload personal documents or unapproved brand assets.</p>:visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table table-wrap"><table><thead><tr>{columns.map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{columns.map(key=><td key={key}>{row[key]==null?'—':key==='status'&&row[key]==='successful'?'Successful (Staging)':String(row[key])}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined||row.role!=='customer'} onClick={()=>{if(window.confirm('Change this customer status? Account and history will be preserved.'))void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();});}}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
  {requestTab&&<td className="actions">
