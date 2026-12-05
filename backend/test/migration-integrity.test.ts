@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
 
 const adminUrl = process.env.TEST_ADMIN_DATABASE_URL;
@@ -14,6 +14,13 @@ const url = new URL(adminUrl); url.pathname = '/' + name;
 let pool: pg.Pool;
 const migrate = () => spawnSync(process.execPath, ['src/migrate.ts'], { env: { ...process.env, DATABASE_URL: url.href }, encoding: 'utf8' });
 const permissions = await readFile(new URL('../sql/gm-app-permissions.sql', import.meta.url), 'utf8');
+const migrationDir = new URL('../migrations/', import.meta.url);
+const migrationFiles = (await readdir(migrationDir)).filter(file => /^\d{3}_.+\.sql$/.test(file)).sort();
+assert.ok(migrationFiles.length, 'migration files required');
+const expectedMigrations = await Promise.all(migrationFiles.map(async file => ({
+  version: file.slice(0, 3),
+  checksum: createHash('sha256').update(await readFile(new URL(file, migrationDir))).digest('hex')
+})));
 try {
   const version = (await admin.query('SHOW server_version_num')).rows[0].server_version_num;
   assert.equal(Math.floor(Number(version) / 10000), 17, 'PostgreSQL 17 required');
@@ -27,7 +34,7 @@ try {
     await pool.query("INSERT INTO customers(email,password_hash,name) VALUES('keep@example.invalid','unused','Keep')");
     assert.equal(migrate().status, 0);
     assert.equal((await pool.query('SELECT count(*) FROM customers')).rows[0].count, '1');
-    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '20');
+    assert.deepEqual((await pool.query('SELECT version, checksum FROM schema_migrations ORDER BY version')).rows, expectedMigrations);
   });
   await test('unknown schema and legacy unchecksummed records require review', async () => {
     await reset(); await pool.query("CREATE TABLE legacy_data(value text); INSERT INTO legacy_data VALUES('preserve')");
@@ -55,7 +62,7 @@ try {
     ]) {
       await fresh(); await pool.query(sql);
       assert.match(migrate().stderr, /Schema integrity mismatch/, sql);
-      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '20');
+      assert.deepEqual((await pool.query('SELECT version, checksum FROM schema_migrations ORDER BY version')).rows, expectedMigrations);
     }
   });
   await test('gm_app permissions are idempotent, remove stale column grants and deny privilege escalation', async () => {
