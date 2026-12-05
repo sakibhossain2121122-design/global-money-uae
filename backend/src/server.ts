@@ -44,7 +44,13 @@ async function body(req: IncomingMessage, maxBytes = 16384): Promise<Record<stri
  try { const parsed: unknown = JSON.parse(value); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error(); return parsed as Record<string,unknown>; }
  catch { throw new ApiError(400,'Invalid JSON'); }
 }
-function send(res: ServerResponse, status:number, data:unknown) { res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'",'Strict-Transport-Security':'max-age=31536000'}); res.end(JSON.stringify(data)); }
+function send(res: ServerResponse, status:number, data:unknown) { if(status===429){
+ res.setHeader('Retry-After','900');
+ console.warn(JSON.stringify({
+  event:'rate_limit.rejected'
+ }));
+ }
+ res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'",'Strict-Transport-Security':'max-age=31536000'}); res.end(JSON.stringify(data)); }
 const unavailable = /^\/v1\/(add-money|botim-money|payments|payouts|transfers|remittances|wallet\/credit|wallet\/debit|kyc\/documents)(\/|$)/;
 const server = createServer(async (req,res) => {
  let actor: string | null = null;
