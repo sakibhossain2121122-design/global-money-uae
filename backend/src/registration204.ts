@@ -67,6 +67,30 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
   if(!limits.allow(digest(mobile)))throw new ApiError(429,'Try again later');
   const hash=await hashPassword(pass);
   if(process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true' && !legacy){
+
+   const fixture=b.fixture;
+
+   if(fixture!==undefined &&
+      !['SAMPLE-UAE-ID','SAMPLE-PASSPORT']
+      .includes(String(fixture)))
+    throw new ApiError(400,'Invalid sample document');
+
+   if(Object.keys(b).some(k=>![
+    'name','mobile','password',
+    'confirmPassword','acceptUnverified','fixture'
+   ].includes(k)))
+    throw new ApiError(400,'Unsupported registration field');
+
+   if(fixture!==undefined){
+    const settings=(await c.query(
+     'SELECT kyc_enabled FROM development_control WHERE id=true'
+    )).rows[0];
+
+    if(process.env.GM260_SAMPLE_KYC_ENABLED!=='true' ||
+       settings?.kyc_enabled!==true)
+     throw new ApiError(503,'Sample verification unavailable');
+   }
+
    const r=await c.query(
     `INSERT INTO customers(email,password_hash,name,uae_mobile)
      VALUES($1,$2,$3,$4)
@@ -77,6 +101,18 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
     throw new ApiError(409,'Account unavailable; use existing login');
 
    await audit('gm260.preview.customer.created',r.rows[0].id);
+
+   if(fixture!==undefined){
+    const sample=await c.query(
+     'INSERT INTO dev_kyc(customer_id,fixture) VALUES($1,$2) RETURNING id',
+     [r.rows[0].id,fixture]
+    );
+
+    await audit(
+     'gm260.sample.kyc.submit',
+     sample.rows[0].id
+    );
+   }
 
    return {status:201,data:{
     ok:true,
