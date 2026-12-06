@@ -1,3 +1,4 @@
+import {community} from './community/community.ts';
 import { fileTypeFromBuffer } from 'file-type';
 import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -242,6 +243,33 @@ FROM customers c WHERE c.id=$1`,
    welcome_message:cfg.welcome_message
   };
  }
+}
+else if(
+ path.startsWith('/v1/community/') ||
+ path.startsWith('/v1/admin/community/')
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_COMMUNITY_ENABLED!=='true')
+  throw new ApiError(503,'Community unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Community database unavailable');
+
+ const payload=method==='GET'?{}:await body(req);
+
+ result=await community(
+  c,user,path,method,payload
+ );
+
+ if(method!=='GET')
+  await audit('community.'+String(method).toLowerCase());
+
+ if(method==='POST')status=201;
 }
 else if(
  path.startsWith('/v1/support/chat/') ||
