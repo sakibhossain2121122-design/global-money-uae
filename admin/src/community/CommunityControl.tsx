@@ -1,0 +1,275 @@
+import React,{useState} from 'react';
+
+type Row=Record<string,any>;
+type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
+
+export default function CommunityControl(
+ {api}:{api:Api}
+){
+ const [section,setSection]=useState('settings');
+ const [cfg,setCfg]=useState<Row|null>(null);
+ const [rows,setRows]=useState<Row[]>([]);
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [message,setMessage]=useState('');
+ const [language,setLanguage]=useState('en');
+ const [memberId,setMemberId]=useState('');
+ const [blocked,setBlocked]=useState(false);
+ const [muted,setMuted]=useState(false);
+
+ async function run(work:()=>Promise<void>){
+  setBusy(true);
+  setNotice('');
+  try{await work();}
+  catch(e){
+   setNotice(e instanceof Error
+    ?e.message:'Request failed');
+  }finally{setBusy(false);}
+ }
+
+ async function load(value:string){
+  setSection(value);
+  setCfg(null);
+  setRows([]);
+
+  if(value==='settings'){
+   setCfg(await api('admin/community/config'));
+  }else if(value==='members'){
+   setRows(await api('admin/community/members'));
+  }else{
+   setRows(await api('admin/community/messages'));
+  }
+ }
+
+ const flags=['enabled','customer_posting'];
+
+ const fields=[
+  'name_en','name_bn',
+  'welcome_en','welcome_bn'
+ ];
+
+ return <div className="editor">
+ <h3>🇦🇪 UAE Premier Community</h3>
+ <p>GLOBAL MONEY UAE — Community Control Centre</p>
+
+ <div style={{
+  display:'flex',
+  flexWrap:'wrap',
+  gap:8
+ }}>
+ {[
+  ['settings','Community Settings'],
+  ['messages','Message Moderation'],
+  ['announcements','Admin Announcements'],
+  ['members','Customer Control']
+ ].map(([key,label])=>
+  <button key={key} disabled={busy}
+   onClick={()=>void run(()=>load(key))}>
+   {label}
+  </button>
+ )}
+ </div>
+
+ {busy&&<p>Loading...</p>}
+ {notice&&<p role="status">{notice}</p>}
+
+ {section==='settings'&&cfg&&<>
+ <h3>Community Settings</h3>
+
+ {flags.map(key=><label key={key}>
+  <input type="checkbox"
+   disabled={busy}
+   checked={cfg[key]===true}
+   onChange={e=>setCfg({
+    ...cfg,[key]:e.target.checked
+   })}/>
+  {key==='enabled'
+   ?'Enable UAE Community'
+   :'Allow Customer Messages'}
+ </label>)}
+
+ <p>Customer message moderation is mandatory.</p>
+
+ {fields.map(key=><label key={key}>
+  {key.replaceAll('_',' ')}
+  <input value={cfg[key]??''}
+   disabled={busy}
+   maxLength={500}
+   onChange={e=>setCfg({
+    ...cfg,[key]:e.target.value
+   })}/>
+ </label>)}
+
+ <button disabled={busy}
+ onClick={()=>void run(async()=>{
+  const payload=Object.fromEntries(
+   [...flags,...fields].map(
+    key=>[key,cfg[key]]
+   )
+  );
+
+  await api(
+   'admin/community/config',
+   'PATCH',payload
+  );
+
+  await load('settings');
+  setNotice('Community settings saved');
+ })}>Save Community Settings</button>
+ </>}
+
+ {section==='messages'&&<>
+ <h3>Customer Message Moderation</h3>
+
+ <button disabled={busy}
+ onClick={()=>void run(()=>load('messages'))}>
+ Refresh Messages
+ </button>
+
+ {rows.map(r=><div key={r.id}
+ style={{
+  padding:12,
+  borderBottom:'1px solid #ddd',
+  overflowWrap:'anywhere'
+ }}>
+  <strong>{r.sender_type}</strong>
+  <p>{r.message}</p>
+  <small>
+   {r.language==='bn'?'বাংলা':'English'}
+   {' — '}{r.status}
+  </small>
+  <div style={{
+   display:'flex',
+   flexWrap:'wrap',
+   gap:8,
+   marginTop:8
+  }}>
+  {[
+   ['published','Approve'],
+   ['rejected','Reject'],
+   ['hidden','Hide']
+  ].map(([status,label])=>
+   <button key={status}
+    disabled={busy||r.status===status}
+    onClick={()=>void run(async()=>{
+     await api(
+      'admin/community/messages',
+      'PATCH',{id:r.id,status}
+     );
+     await load('messages');
+    })}>
+    {label}
+   </button>
+  )}
+  </div>
+ </div>)}
+ </>}
+
+ {section==='announcements'&&<>
+ <h3>Official Admin Announcement</h3>
+
+ <label>Language
+  <select value={language}
+   disabled={busy}
+   onChange={e=>setLanguage(e.target.value)}>
+   <option value="en">English</option>
+   <option value="bn">বাংলা</option>
+  </select>
+ </label>
+
+ <label>Announcement
+  <textarea
+   value={message}
+   maxLength={2000}
+   disabled={busy}
+   onChange={e=>setMessage(e.target.value)}/>
+ </label>
+
+ <button disabled={busy||!message.trim()}
+ onClick={()=>void run(async()=>{
+  await api('admin/community/messages','POST',{
+   message:message.trim(),
+   language,
+   announcement:true
+  });
+  setMessage('');
+  await load('announcements');
+  setNotice('Announcement published');
+ })}>Publish Announcement</button>
+
+ {rows.filter(r=>r.announcement).map(r=>
+  <div key={r.id} style={{padding:12}}>
+   <strong>Official Announcement</strong>
+   <p>{r.message}</p>
+   <small>{r.status}</small>
+   <button disabled={busy||r.status==='hidden'}
+    onClick={()=>void run(async()=>{
+     await api(
+      'admin/community/messages',
+      'PATCH',{id:r.id,status:'hidden'}
+     );
+     await load('announcements');
+    })}>Hide Announcement</button>
+  </div>
+ )}
+ </>}
+
+ {section==='members'&&<>
+ <h3>UAE Customer Control</h3>
+
+ <label>Customer Account ID
+  <input value={memberId}
+   disabled={busy}
+   onChange={e=>setMemberId(e.target.value)}/>
+ </label>
+
+ <label>
+  <input type="checkbox"
+   checked={muted}
+   disabled={busy}
+   onChange={e=>setMuted(e.target.checked)}/>
+  Mute Customer
+ </label>
+
+ <label>
+  <input type="checkbox"
+   checked={blocked}
+   disabled={busy}
+   onChange={e=>setBlocked(e.target.checked)}/>
+  Block Customer
+ </label>
+
+ <button disabled={busy||!memberId.trim()}
+ onClick={()=>void run(async()=>{
+  await api('admin/community/members','PATCH',{
+   customer_id:memberId.trim(),
+   blocked,muted
+  });
+  setMemberId('');
+  setBlocked(false);
+  setMuted(false);
+  await load('members');
+  setNotice('Customer settings saved');
+ })}>Save Customer Control</button>
+
+ {rows.map(r=><div key={r.customer_id}
+ style={{padding:12}}>
+  <p>{r.customer_id}</p>
+  <p>{r.blocked?'Blocked':'Allowed'}</p>
+  <p>{r.muted?'Muted':'Messaging allowed'}</p>
+  <button disabled={busy} onClick={()=>{
+   setMemberId(r.customer_id);
+   setBlocked(r.blocked===true);
+   setMuted(r.muted===true);
+  }}>Edit Customer</button>
+ </div>)}
+ </>}
+
+ <p style={{fontSize:12}}>
+ Authorized UAE preview community.
+ Do not publish private financial information,
+ identity documents, passwords or OTPs.
+ </p>
+
+ </div>;
+}
