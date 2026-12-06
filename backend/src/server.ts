@@ -3,6 +3,24 @@ import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 import {development16} from './development16.ts';
+import {
+ listReplies,
+ saveReply,
+ disableReply
+} from './support-chat/replies.ts';
+
+import {
+ createConversation,
+ listConversations,
+ listMessages,
+ sendMessage
+} from './support-chat/live-chat.ts';
+
+import {
+ getSupportSettings,
+ updateSupportSettings
+} from './support-chat/settings.ts';
+
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
@@ -172,7 +190,151 @@ FROM customers c WHERE c.id=$1`,
    else if(method==='GET' && path==='/v1/beneficiaries') result=(await c.query('SELECT id,name,provider,account,bank FROM beneficiaries WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
    else if(method==='POST' && path==='/v1/beneficiaries') {const b=beneficiary(await body(req));result=(await c.query('INSERT INTO beneficiaries(customer_id,name,provider,account,bank) VALUES($1,$2,$3,$4,$5) RETURNING id',[actor,b.name,b.provider,b.account,b.bank])).rows[0];await audit('beneficiary.create',(result as {id:string}).id);status=201;}
    else if(method==='DELETE' && /^\/v1\/beneficiaries\/[0-9a-f-]{36}$/.test(path)) {await c.query('DELETE FROM beneficiaries WHERE id=$1 AND customer_id=$2',[uuid(path.split('/').pop()),actor]);await audit('beneficiary.delete');result={ok:true};}
-   else if(method==='GET' && path==='/v1/support') result=(await c.query('SELECT id,subject,status,created_at FROM support_tickets WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
+   else if(
+ ['/v1/support/config',
+  '/v1/admin/support/config'].includes(path)
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_SUPPORT_CHAT_ENABLED!=='true')
+  throw new ApiError(503,'Support chat unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Support database unavailable');
+
+ if(path==='/v1/admin/support/config'){
+  if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+  if(method==='GET'){
+   result=await getSupportSettings(c);
+  }else if(method==='PATCH'){
+   result=await updateSupportSettings(c,await body(req));
+   await audit('admin.support.config.update');
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else{
+  if(method!=='GET')
+   throw new ApiError(405,'Method not allowed');
+
+  if(user.role!=='customer')
+   throw new ApiError(403,'Customer required');
+
+  const cfg=await getSupportSettings(c);
+
+  result={
+   chatbot_enabled:cfg.chatbot_enabled,
+   live_chat_enabled:cfg.live_chat_enabled,
+   whatsapp_enabled:cfg.whatsapp_enabled,
+   hotline_enabled:cfg.hotline_enabled,
+   group_enabled:cfg.group_enabled,
+   whatsapp_number:cfg.whatsapp_enabled
+    ?cfg.whatsapp_number:null,
+   hotline_number:cfg.hotline_enabled
+    ?cfg.hotline_number:null,
+   group_url:cfg.group_enabled
+    ?cfg.group_url:null,
+   welcome_message:cfg.welcome_message
+  };
+ }
+}
+else if(
+ path.startsWith('/v1/support/chat/') ||
+ path.startsWith('/v1/admin/support/chat/')
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_SUPPORT_CHAT_ENABLED!=='true')
+  throw new ApiError(503,'Support chat unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Support database unavailable');
+
+ const adminRoute=path.startsWith('/v1/admin/');
+
+ if(adminRoute && user.role!=='admin')
+  throw new ApiError(403,'Admin required');
+
+ if(!adminRoute && user.role!=='customer')
+  throw new ApiError(403,'Customer required');
+
+ const route=path.replace('/v1/admin/','/v1/');
+
+ if(route==='/v1/support/chat/replies'){
+ if(!adminRoute || user.role!=='admin')
+  throw new ApiError(403,'Admin required');
+
+ if(method==='GET'){
+  result=await listReplies(c,user);
+
+ }else if(method==='POST'){
+  const b=await body(req);
+  if(b.id!==undefined)
+   throw new ApiError(400,'New reply required');
+
+  result=await saveReply(c,user,b);
+  await audit('support.bot.reply.create');
+  status=201;
+
+ }else if(method==='PATCH'){
+  const b=await body(req);
+  if(b.id===undefined)
+   throw new ApiError(400,'Reply ID required');
+
+  result=await saveReply(c,user,b);
+  await audit('support.bot.reply.update');
+
+ }else if(method==='DELETE'){
+  const b=await body(req);
+  result=await disableReply(c,user,b.id);
+  await audit('support.bot.reply.disable');
+
+ }else{
+  throw new ApiError(405,'Method not allowed');
+ }
+}
+else if(route==='/v1/support/chat/conversations'){
+  if(method==='GET'){
+   result=await listConversations(c,user);
+  }else if(method==='POST' && !adminRoute){
+   result=await createConversation(c,user);
+   await audit('support.chat.create');
+   status=201;
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else if(route==='/v1/support/chat/messages'){
+  if(method==='GET'){
+   const id=new URL(
+    req.url??'/','http://localhost'
+   ).searchParams.get('conversation_id');
+
+   result=await listMessages(c,user,id);
+
+  }else if(method==='POST'){
+   result=await sendMessage(
+    c,user,await body(req)
+   );
+
+   await audit('support.chat.message');
+   status=201;
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else{
+  throw new ApiError(404,'Chat route not found');
+ }
+}
+else if(method==='GET' && path==='/v1/support') result=(await c.query('SELECT id,subject,status,created_at FROM support_tickets WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
    else if(method==='POST' && path==='/v1/support') {const b=await body(req);result=(await c.query('INSERT INTO support_tickets(customer_id,subject,message) VALUES($1,$2,$3) RETURNING id',[actor,text(b.subject),text(b.message,1,2000)])).rows[0];await audit('support.create');status=201;}
 
 else if(method==='POST' && path==='/v1/admin/users') {
