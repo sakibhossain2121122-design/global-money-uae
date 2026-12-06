@@ -219,7 +219,45 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
    else if(method==='GET' && path==='/v1/admin/support') result=(await c.query('SELECT id,customer_id,subject,message,status FROM support_tickets ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/transactions') result=(await c.query('SELECT id,customer_id,status,created_at FROM transactions ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/rates') result=(await c.query('SELECT pair,value,updated_at FROM rates')).rows;
-   else if(method==='PATCH' && path==='/v1/admin/users') {
+   else if(method==='PATCH' && path==='/v1/admin/customer-profile') {
+ const b=await body(req);
+ if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+ if(!stagingRegistrationAllowed())
+   throw new ApiError(503,'Preview unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+   throw new ApiError(503,'Sample database unavailable');
+
+ if(Object.keys(b).some(k=>
+   !['id','name','customer_care_name'].includes(k)))
+   throw new ApiError(400,'Unsupported field');
+
+ const id=uuid(b.id);
+ const name=text(b.name,1,100);
+ const officer=b.customer_care_name===null
+   ?null:text(b.customer_care_name,1,100);
+
+ const updated=await c.query(
+  `UPDATE customers
+   SET name=$1,customer_care_name=$2
+   WHERE id=$3 AND role='customer'
+   RETURNING id`,
+  [name,officer,id]
+ );
+
+ if(!updated.rowCount)
+   throw new ApiError(404,'Customer not found');
+
+ await audit('admin.customer.profile.update',id);
+ result={ok:true};
+
+} else if(method==='PATCH' && path==='/v1/admin/users') {
     const b=await body(req);const id=uuid(b.id);if(id===actor)throw new ApiError(400,'Cannot suspend your own account');
     if(!['active','suspended'].includes(String(b.status))) throw new ApiError(400,'Invalid status');
     await c.query('UPDATE customers SET status=$1 WHERE id=$2',[b.status,id]);
