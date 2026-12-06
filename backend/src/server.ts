@@ -88,7 +88,10 @@ const server = createServer(async (req,res) => {
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
   const mobilePath204=unifiedRegistrationPath204(path);
-  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req),audit});result=r.data;status=r.status;}
+  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req,
+    path==='/v1/auth/mobile/register' &&
+    process.env.GM260_PREVIEW_UPLOAD_ENABLED==='true'
+    ? 65536 : 16384),audit});result=r.data;status=r.status;}
   else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
   else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
    if (!allowAuth204(path,req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');

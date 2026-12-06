@@ -50,7 +50,16 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
    if(method==='GET'){
     return {data:(await c.query(
      `SELECT k.id,k.customer_id,k.fixture,k.status,
-      k.created_at,k.updated_at,c.name,c.uae_mobile
+      k.created_at,k.updated_at,c.name,c.uae_mobile,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'slot',d.document_slot,
+          'mime',d.mime_type,
+          'data',encode(d.file_data,'base64')
+        ))
+        FROM preview_kyc_documents d
+        WHERE d.kyc_id=k.id
+      ),'[]'::json) AS documents
       FROM dev_kyc k
       JOIN customers c ON c.id=k.customer_id
       ORDER BY k.created_at DESC LIMIT 100`

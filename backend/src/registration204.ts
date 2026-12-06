@@ -1,3 +1,4 @@
+import {validateUploadedDocument} from './preview-documents.ts';
 import type {PoolClient} from 'pg';
 import {ApiError, text, password, hashPassword, verifyPassword, token, digest, uuid, Limiter} from './security.ts';
 export function mobile204(value:unknown):string {
@@ -65,10 +66,69 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
   const consent=legacy ? b.sampleOnly===true && ['SAMPLE-UAE-ID','SAMPLE-PASSPORT'].includes(String(b.fixture)) && (b.email===undefined||b.email===''||(typeof b.email==='string'&&b.email.toLowerCase().endsWith('.invalid'))) : b.acceptUnverified===true;
   if(!consent||pass!==b.confirmPassword)throw new ApiError(400,'Consent and matching passwords required');
   if(!limits.allow(digest(mobile)))throw new ApiError(429,'Try again later');
+  if(b.documents!==undefined &&
+     (legacy ||
+      process.env.GM260_AUTO_PREVIEW_REGISTRATION!=='true' ||
+      process.env.GM260_PREVIEW_UPLOAD_ENABLED!=='true'))
+    throw new ApiError(503,'Preview upload unavailable');
+
   const hash=await hashPassword(pass);
   if(process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true' && !legacy){
 
    const fixture=b.fixture;
+
+   const documents: {
+     slot:string;
+     bytes:Buffer;
+     mime:string;
+     sha256:string;
+   }[]=[];
+
+   if(b.documents!==undefined){
+     if(process.env.GM260_PREVIEW_UPLOAD_ENABLED!=='true')
+       throw new ApiError(503,'Preview upload unavailable');
+
+     if(!Array.isArray(b.documents) ||
+        b.documents.length<1 ||
+        b.documents.length>2)
+       throw new ApiError(400,'Invalid documents');
+
+     const allowed:Record<string,string>={
+       passport:'6343c111ff02f7be08fccad280bd5abb6476b5b4d831cd76161597ac33c34488',
+       id_front:'eb4b91c998dd96983b154e2128fd4125b6fbe22a52b173982763e1f10b68c6b9',
+       id_back:'fb07102be9d6757945ba9697484a5947a1a996cc83af1b3e1ba3c656437f1280'
+     };
+
+     for(const doc of b.documents){
+       if(!doc || typeof doc.slot!=='string' ||
+          !Object.hasOwn(allowed,doc.slot) ||
+          documents.some(d=>d.slot===doc.slot))
+         throw new ApiError(400,'Invalid document slot');
+
+       const validated=validateUploadedDocument(
+         doc.data,doc.mime
+       );
+
+       if(validated.sha256!==allowed[doc.slot])
+         throw new ApiError(400,'Approved preview file required');
+
+       documents.push({
+         slot:doc.slot,
+         ...validated
+       });
+     }
+
+     const slots=documents.map(d=>d.slot).sort().join(',');
+
+     if(!(
+       (fixture==='SAMPLE-PASSPORT' &&
+        slots==='passport') ||
+       (fixture==='SAMPLE-UAE-ID' &&
+        slots==='id_back,id_front')
+     ))
+       throw new ApiError(400,'Incomplete documents');
+   }
+
 
    if(fixture!==undefined &&
       !['SAMPLE-UAE-ID','SAMPLE-PASSPORT']
@@ -77,7 +137,7 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
 
    if(Object.keys(b).some(k=>![
     'name','mobile','password',
-    'confirmPassword','acceptUnverified','fixture'
+    'confirmPassword','acceptUnverified','fixture','documents'
    ].includes(k)))
     throw new ApiError(400,'Unsupported registration field');
 
@@ -112,6 +172,18 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
      'gm260.sample.kyc.submit',
      sample.rows[0].id
     );
+
+    for(const doc of documents){
+      await c.query(
+        `INSERT INTO preview_kyc_documents
+         (kyc_id,document_slot,mime_type,
+          file_sha256,file_data)
+         VALUES($1,$2,$3,$4,$5)`,
+        [sample.rows[0].id,doc.slot,
+         doc.mime,doc.sha256,doc.bytes]
+      );
+    }
+
    }
 
    return {status:201,data:{
