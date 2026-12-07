@@ -1,3 +1,4 @@
+import {processGalleryImage} from './gallery-image.ts';
 import {validateUploadedDocument} from './preview-documents.ts';
 import type {PoolClient} from 'pg';
 import {ApiError, text, password, hashPassword, verifyPassword, token, digest, uuid, Limiter} from './security.ts';
@@ -105,11 +106,21 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
           documents.some(d=>d.slot===doc.slot))
          throw new ApiError(400,'Invalid document slot');
 
-       const validated=validateUploadedDocument(
-         doc.data,doc.mime
-       );
+       const galleryEnabled =
+         process.env.GM264_GALLERY_UPLOAD_ENABLED==='true';
 
-       if(validated.sha256!==allowed[doc.slot])
+       const isGalleryImage = [
+         'image/jpeg',
+         'image/png',
+         'image/webp'
+       ].includes(doc.mime);
+
+       const validated = galleryEnabled && isGalleryImage
+         ? await processGalleryImage(doc.data,doc.mime)
+         : validateUploadedDocument(doc.data,doc.mime);
+
+       if(!(galleryEnabled && isGalleryImage) &&
+          validated.sha256!==allowed[doc.slot])
          throw new ApiError(400,'Approved preview file required');
 
        documents.push({
