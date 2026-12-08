@@ -11,6 +11,25 @@ export async function gm240Gate(c:PoolClient):Promise<boolean>{
  return true;
 }
 export async function gm240Customer(c:PoolClient,id:string){
- const x=(await c.query(`SELECT EXISTS(SELECT 1 FROM customers u JOIN gm204_registration_applications a ON a.mobile=u.uae_mobile WHERE u.id=$1 AND u.role='customer' AND u.status='active' AND a.status='approved' AND u.email=(substring(u.uae_mobile from 2)||'@gm204-pending.invalid')) AS allowed`,[id])).rows[0];
+ const x=(await c.query(`SELECT EXISTS(
+ SELECT 1 FROM customers u
+ WHERE u.id=$1
+ AND u.role='customer'
+ AND u.status='active'
+ AND (
+   (
+     u.email=(substring(u.uae_mobile from 2)||'@gm204-pending.invalid')
+     AND EXISTS (
+       SELECT 1 FROM gm204_registration_applications a
+       WHERE a.mobile=u.uae_mobile
+       AND a.status='approved'
+     )
+   )
+   OR (
+     $2::boolean
+     AND u.email=(u.uae_mobile||'@gm260-preview.invalid')
+   )
+ )
+) AS allowed`,[id,process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true'])).rows[0];
  if(x?.allowed!==true)throw new ApiError(403,'Approved sample customer required');
 }
