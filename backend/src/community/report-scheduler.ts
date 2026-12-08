@@ -1,3 +1,4 @@
+import {stagingRegistrationAllowed} from '../registration204.ts';
 import {publishDailyReport} from './report-publisher.ts';
 import type {Pool} from 'pg';
 import {generateDailyReport} from './daily-report.ts';
@@ -63,6 +64,8 @@ export function startCommunityReportScheduler(pool:Pool){
    running=false;
   }
  }
+
+ if(!stagingRegistrationAllowed())return;
 
  if(process.env.GM260_COMMUNITY_ENABLED!=='true')
   return;
