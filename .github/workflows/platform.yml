@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['backend/**', 'admin/**', '.github/workflows/platform.yml']
   push:
-    branches: [feature/premium-upgrade, feature/premium-remittance-full-setup, feature/premium-ui-v1.5]
+    branches: [feature/premium-upgrade, feature/premium-remittance-full-setup, feature/premium-ui-v1.5, feature/gm264-android-recovery]
     paths: ['backend/**', 'admin/**', '.github/workflows/platform.yml']
 permissions:
   contents: read

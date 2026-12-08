@@ -1,8 +1,8 @@
-name: Reconstructed 1.5.0 Staging APK
+name: GM264 2.6.4 Preview APK
 on:
   workflow_dispatch:
   push:
-    branches: [feature/premium-ui-v1.5]
+    branches: [feature/premium-ui-v1.5, feature/gm264-android-recovery]
     paths: ['android/**', '.github/workflows/android.yml']
   pull_request:
     paths: ['android/**', '.github/workflows/android.yml']
@@ -24,7 +24,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: gradle/actions/wrapper-validation@v4
       - name: Test, lint and build staging only
-        run: bash gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug -PAPI_BASE_URL=https://global-money-uae-staging-api.onrender.com
+        run: bash gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug -PAPI_BASE_URL=https://global-money-uae-staging-204.onrender.com
       - name: Verify and package artifact
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -33,17 +33,17 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           text=Path('apk-metadata.txt').read_text()
-          assert "name='com.globalmoney.uae.demo'" in text
-          assert "versionName='1.5.0'" in text
-          assert "versionCode='15'" in text
+          assert "name='com.globalmoney.uae.premium.preview'" in text
+          assert "versionName='2.6.4'" in text
+          assert "versionCode='51'" in text
           PY
-          cp "$APK" global-money-uae-1.5.0-premium-staging.apk
-          sha256sum global-money-uae-1.5.0-premium-staging.apk > SHA256SUMS
+          cp "$APK" GM264-2.6.4-CI-PREVIEW.apk
+          sha256sum GM264-2.6.4-CI-PREVIEW.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: global-money-uae-reconstructed-1.5.0-staging
+          name: GM264-2.6.4-preview
           path: |
-            android/global-money-uae-1.5.0-premium-staging.apk
+            android/GM264-2.6.4-CI-PREVIEW.apk
             android/SHA256SUMS
             android/signing-certificate.txt
             android/apk-metadata.txt
