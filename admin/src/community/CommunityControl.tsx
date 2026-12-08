@@ -7,6 +7,8 @@ export default function CommunityControl(
  {api}:{api:Api}
 ){
  const [section,setSection]=useState('settings');
+ const [reportCfg,setReportCfg]=useState<Row|null>(null);
+ const [reports,setReports]=useState<Row[]>([]);
  const [cfg,setCfg]=useState<Row|null>(null);
  const [rows,setRows]=useState<Row[]>([]);
  const [busy,setBusy]=useState(false);
@@ -35,6 +37,11 @@ export default function CommunityControl(
 
   if(value==='settings'){
    setCfg(await api('admin/community/config'));
+  }else if(value==='reports'){
+   setReportCfg(null);
+   setReports([]);
+   setReportCfg(await api('admin/community/report-settings'));
+   setReports(await api('admin/community/reports'));
   }else if(value==='members'){
    setRows(await api('admin/community/members'));
   }else{
@@ -62,7 +69,8 @@ export default function CommunityControl(
   ['settings','Community Settings'],
   ['messages','Message Moderation'],
   ['announcements','Admin Announcements'],
-  ['members','Customer Control']
+  ['members','Customer Control'],
+  ['reports','Daily Reports']
  ].map(([key,label])=>
   <button key={key} disabled={busy}
    onClick={()=>void run(()=>load(key))}>
@@ -73,6 +81,79 @@ export default function CommunityControl(
 
  {busy&&<p>Loading...</p>}
  {notice&&<p role="status">{notice}</p>}
+
+ {section==='reports'&&reportCfg&&<>
+ <h3>Daily Community Report Control</h3>
+
+ <label>
+  <input type="checkbox"
+   disabled={busy}
+   checked={reportCfg.daily_report_enabled===true}
+   onChange={e=>setReportCfg({
+    ...reportCfg,
+    daily_report_enabled:e.target.checked
+   })}/>
+  Enable Automatic Daily Reports
+ </label>
+
+ <label>
+  <input type="checkbox"
+   disabled={busy}
+   checked={reportCfg.publish_to_community===true}
+   onChange={e=>setReportCfg({
+    ...reportCfg,
+    publish_to_community:e.target.checked
+   })}/>
+  Publish to Customer Community
+ </label>
+
+ <label>Report Hour (UAE Time, 0-23)
+  <input type="number"
+   min={0} max={23} step={1}
+   disabled={busy}
+   value={reportCfg.report_hour??22}
+   onChange={e=>setReportCfg({
+    ...reportCfg,
+    report_hour:Number(e.target.value)
+   })}/>
+ </label>
+
+ <button disabled={busy}
+  onClick={()=>void run(async()=>{
+   await api('admin/community/report-settings','PATCH',{
+    daily_report_enabled:reportCfg.daily_report_enabled,
+    publish_to_community:reportCfg.publish_to_community,
+    report_hour:reportCfg.report_hour
+   });
+   await load('reports');
+   setNotice('Report settings saved');
+  })}>Save Report Settings</button>
+
+ <button disabled={busy}
+  onClick={()=>void run(()=>load('reports'))}>
+  Refresh Reports
+ </button>
+
+ <h3>30-Day Report History</h3>
+
+ {reports.length===0&&<p>No generated reports yet.</p>}
+
+ {reports.map(r=><div
+  key={r.report_date}
+  style={{padding:12,borderBottom:'1px solid #ddd'}}>
+  <strong>{new Date(r.report_date).toLocaleDateString(
+   'en-GB',{timeZone:'Asia/Dubai'}
+  )}</strong>
+  <p>Capacity: {r.member_capacity}</p>
+  <p>Total Members: {r.total_members}</p>
+  <p>Active Customers: {r.active_members}</p>
+  <p>Inactive Customers: {r.inactive_members}</p>
+  <p>New Members: {r.new_members}</p>
+  <p>{r.published_at?'Published':'Not published'}</p>
+ </div>)}
+
+ <small>Reports show actual community activity snapshots.</small>
+ </>}
 
  {section==='settings'&&cfg&&<>
  <h3>Community Settings</h3>
