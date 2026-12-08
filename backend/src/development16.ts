@@ -228,7 +228,7 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
      WHERE id=$1
      AND role='customer'
      AND status='active'
-     AND email=(substring(uae_mobile from 2)
+     AND email=(uae_mobile
        || '@gm260-preview.invalid')
    ) AS allowed`,[id]);
 
@@ -252,7 +252,7 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
       && !await approved204(user.id)
       && !await preview260(user.id)))throw new ApiError(403,'Invited sample customer required');
   const kyc=(await c.query('SELECT id,fixture,status,updated_at FROM dev_kyc WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 1',[user.id])).rows[0]??null;
-  const addMoney=process.env.GM204_STAGING_ADD_MONEY_ENABLED==='true' && await approved204(user.id) && await gm240Gate(c);
+  const addMoney=process.env.GM204_STAGING_ADD_MONEY_ENABLED==='true' && (await approved204(user.id) || await preview260(user.id)) && await gm240Gate(c);
   const previewBalance=addMoney && control.balance_enabled===true ? (await c.query('SELECT coalesce(sum(delta_minor),0)::text AS minor FROM dev_balance_events WHERE customer_id=$1',[user.id])).rows[0].minor : null;
   return {data:{development:true,synthetic:true,name:profile.name,uae_mobile:profile.uae_mobile,control:{maintenance:control.maintenance,otp_enabled:false,kyc_enabled:false,balance_enabled:addMoney && control.balance_enabled===true,notice:'Private sample preview. Payments and verification disabled.'},developmentBalanceMinor:previewBalance,unit:'DEV AED',spendable:false,kyc,identityVerified:false,phoneVerified:false}};
  }
