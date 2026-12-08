@@ -63,11 +63,125 @@ export async function community(
   if(!cfg.enabled)
    throw new ApiError(503,'Community disabled');
 
+  if(!member){
+   if(!cfg.auto_join)
+    throw new ApiError(403,'Community membership required');
+
+   const count=await c.query(
+    `SELECT count(*)::int AS total
+     FROM uae_community_members`
+   );
+
+   if(count.rows[0].total>=cfg.member_capacity)
+    throw new ApiError(409,'Community capacity reached');
+
+   await c.query(
+    `INSERT INTO uae_community_members
+     (customer_id,last_seen_at)
+     VALUES($1,now())
+     ON CONFLICT(customer_id) DO NOTHING`,
+    [user.id]
+   );
+  }
+
+  await c.query(
+   `UPDATE uae_community_members
+    SET last_seen_at=now()
+    WHERE customer_id=$1
+    AND (last_seen_at IS NULL OR
+         last_seen_at<now()-interval '1 minute')`,
+   [user.id]
+  );
+
+  if(!member){
+   if(!cfg.auto_join)
+    throw new ApiError(403,'Community membership required');
+
+   const count=await c.query(
+    `SELECT count(*)::int AS total
+     FROM uae_community_members`
+   );
+
+   if(count.rows[0].total>=cfg.member_capacity)
+    throw new ApiError(409,'Community capacity reached');
+
+   await c.query(
+    `INSERT INTO uae_community_members
+     (customer_id,last_seen_at)
+     VALUES($1,now())
+     ON CONFLICT(customer_id) DO NOTHING`,
+    [user.id]
+   );
+  }
+
+  await c.query(
+   `UPDATE uae_community_members
+    SET last_seen_at=now()
+    WHERE customer_id=$1
+    AND (last_seen_at IS NULL OR
+         last_seen_at<now()-interval '1 minute')`,
+   [user.id]
+  );
+
   if(route==='/v1/community/messages' &&
      method==='POST'){
    if(!cfg.customer_posting || member?.muted)
     throw new ApiError(403,'Posting unavailable');
   }
+ }
+
+ if(route==='/v1/community/activity' &&
+    method==='GET'){
+
+  if(!admin && !cfg.show_activity)
+   throw new ApiError(403,'Activity display disabled');
+
+  const result=await c.query(
+   `SELECT count(*)::int AS total_members,
+    count(*) FILTER (
+     WHERE m.last_seen_at>
+      now()-interval '5 minutes'
+    )::int AS recently_active
+    FROM uae_community_members m
+    JOIN customers u ON u.id=m.customer_id
+    WHERE m.blocked=false
+    AND u.status='active'
+    AND u.role='customer'
+    AND u.uae_mobile ~ '^[+]9715[024568][0-9]{7}$'`
+  );
+
+  return {
+   ...result.rows[0],
+   activity_window_minutes:5,
+   member_capacity:cfg.member_capacity
+  };
+ }
+
+ if(route==='/v1/community/activity' &&
+    method==='GET'){
+
+  if(!admin && !cfg.show_activity)
+   throw new ApiError(403,'Activity display disabled');
+
+  const result=await c.query(
+   `SELECT count(*)::int AS total_members,
+    count(*) FILTER (
+     WHERE m.last_seen_at>
+      now()-interval '5 minutes'
+    )::int AS recently_active
+    FROM uae_community_members m
+    JOIN customers u ON u.id=m.customer_id
+    WHERE m.blocked=false
+    AND u.status='active'
+    AND u.role='customer'
+    AND u.uae_mobile ~ '^[+]9715[024568][0-9]{7}$'`
+  );
+
+  return {
+   ...result.rows[0],
+   activity_window_minutes:5,
+   member_capacity:cfg.member_capacity
+  };
  }
 
  if(route==='/v1/community/config'){
@@ -77,6 +191,7 @@ export async function community(
    const keys=[
     'enabled','customer_posting',
     'moderation_required',
+    'member_capacity','auto_join','show_activity',
     'name_en','name_bn',
     'welcome_en','welcome_bn'
    ];
@@ -89,14 +204,38 @@ export async function community(
    for(const key of keys){
     if(b[key]===undefined)continue;
 
+    if(key==='member_capacity'){
+     const capacity=b[key];
+
+     if(typeof capacity!=='number' ||
+        !Number.isInteger(capacity) ||
+        capacity<1 || capacity>100000)
+      throw new ApiError(400,'Invalid member capacity');
+
+     const members=await c.query(
+      'SELECT count(*)::int AS total FROM uae_community_members'
+     );
+
+     if(capacity<members.rows[0].total)
+      throw new ApiError(409,'Capacity below existing membership');
+
+     await c.query(
+      `UPDATE uae_community_settings
+       SET member_capacity=$1,updated_at=now()
+       WHERE id=true`,
+      [capacity]
+     );
+     continue;
+    }
+
     const value=[
      'enabled','customer_posting',
-     'moderation_required'
+     'moderation_required','auto_join','show_activity'
     ].includes(key)
      ? b[key]:clean(b[key],500);
 
     if(['enabled','customer_posting',
-        'moderation_required'].includes(key)
+        'moderation_required','auto_join','show_activity'].includes(key)
        && typeof value!=='boolean')
      throw new ApiError(400,'Boolean required');
 
@@ -211,6 +350,20 @@ export async function community(
 
    if(!eligible.rowCount)
     throw new ApiError(404,'UAE customer not found');
+
+   const existing=await c.query(
+    'SELECT customer_id FROM uae_community_members WHERE customer_id=$1',
+    [id]
+   );
+
+   if(!existing.rowCount){
+    const members=await c.query(
+     'SELECT count(*)::int AS total FROM uae_community_members'
+    );
+
+    if(members.rows[0].total>=cfg.member_capacity)
+     throw new ApiError(409,'Community capacity reached');
+   }
 
    await c.query(
     `INSERT INTO uae_community_members

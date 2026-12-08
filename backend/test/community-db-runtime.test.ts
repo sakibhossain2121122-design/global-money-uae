@@ -8,9 +8,9 @@ test('UAE community PostgreSQL integration',async()=>{
 
  const pool=new pg.Pool({
   host:'127.0.0.1',
-  port:55432,
-  user:'gmtest',
-  database:'gm263_chat_1796573015_test',
+  port:55433,
+  user:'gm264_test_owner',
+  database:'gm264_community_test',
   password:process.env.PGPASSWORD
  });
 
@@ -23,7 +23,7 @@ test('UAE community PostgreSQL integration',async()=>{
 
   assert.equal(
    ident.db,
-   'gm263_chat_1796573015_test'
+   'gm264_community_test'
   );
 
   await c.query('BEGIN');
@@ -119,6 +119,45 @@ test('UAE community PostgreSQL integration',async()=>{
   );
 
   console.log('PASS: Pending message privacy');
+
+  const activity=await community(
+   c,customer,
+   '/v1/community/activity','GET',{}
+  );
+
+  assert.equal(activity.member_capacity,10000);
+  assert.equal(activity.total_members,1);
+  assert.equal(activity.recently_active,1);
+  assert.equal(activity.activity_window_minutes,5);
+
+  console.log('PASS: Automatic community joining');
+  console.log('PASS: Real recent activity count');
+
+  await community(
+   c,admin,
+   '/v1/admin/community/config','PATCH',{
+    member_capacity:1,
+    show_activity:false
+   }
+  );
+
+  await assert.rejects(
+   community(c,customer,
+    '/v1/community/activity','GET',{})
+  );
+
+  console.log('PASS: Admin activity visibility control');
+
+  await community(
+   c,admin,
+   '/v1/admin/community/config','PATCH',{
+    member_capacity:10000,
+    show_activity:true
+   }
+  );
+
+  console.log('PASS: Admin capacity configuration');
+
 
   await community(c,admin,
    '/v1/admin/community/messages','PATCH',{
