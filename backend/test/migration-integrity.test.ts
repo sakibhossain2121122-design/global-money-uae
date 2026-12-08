@@ -27,7 +27,7 @@ try {
     await pool.query("INSERT INTO customers(email,password_hash,name) VALUES('keep@example.invalid','unused','Keep')");
     assert.equal(migrate().status, 0);
     assert.equal((await pool.query('SELECT count(*) FROM customers')).rows[0].count, '1');
-    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '25');
+    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '26');
   });
   await test('unknown schema and legacy unchecksummed records require review', async () => {
     await reset(); await pool.query("CREATE TABLE legacy_data(value text); INSERT INTO legacy_data VALUES('preserve')");
@@ -55,7 +55,7 @@ try {
     ]) {
       await fresh(); await pool.query(sql);
       assert.match(migrate().stderr, /Schema integrity mismatch/, sql);
-      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '25');
+      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '26');
     }
   });
   await test('gm_app permissions are idempotent, remove stale column grants and deny privilege escalation', async () => {

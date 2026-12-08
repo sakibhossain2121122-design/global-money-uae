@@ -1,3 +1,4 @@
+import {startCommunityReportScheduler} from './community/report-scheduler.ts';
 import {community} from './community/community.ts';
 import { fileTypeFromBuffer } from 'file-type';
 import {readFile as readSampleReceipt} from 'node:fs/promises';
@@ -1036,5 +1037,7 @@ e && typeof e === 'object' && 'code' in e
  } finally {c.release();}
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
+startCommunityReportScheduler(pool);
+
 server.listen(Number(process.env.PORT ?? 3000),process.env.RENDER === 'true' ? '0.0.0.0' : '127.0.0.1');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>{void pool.end();}));

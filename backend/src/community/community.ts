@@ -93,6 +93,18 @@ export async function community(
    [user.id]
   );
 
+  await c.query(
+   `INSERT INTO community_daily_activity
+    (activity_date,customer_id)
+    VALUES(
+     (now() AT TIME ZONE 'Asia/Dubai')::date,
+     $1
+    )
+    ON CONFLICT(activity_date,customer_id)
+    DO NOTHING`,
+   [user.id]
+  );
+
   if(route==='/v1/community/messages' &&
      method==='POST'){
    if(!cfg.customer_posting || member?.muted)
@@ -125,6 +137,60 @@ export async function community(
    activity_window_minutes:5,
    member_capacity:cfg.member_capacity
   };
+ }
+
+ if(admin && route==='/v1/community/report-settings'){
+
+  if(method==='GET'){
+   return (await c.query(
+    'SELECT * FROM community_report_settings WHERE id=true'
+   )).rows[0];
+  }
+
+  if(method==='PATCH'){
+   const keys=[
+    'daily_report_enabled',
+    'publish_to_community',
+    'report_hour'
+   ];
+
+   for(const key of Object.keys(b)){
+    if(!keys.includes(key))
+     throw new ApiError(400,'Invalid report setting');
+   }
+
+   for(const key of keys){
+    const value=b[key];
+
+    if(value===undefined)continue;
+
+    if(key==='report_hour'){
+     if(typeof value!=='number' ||
+        !Number.isInteger(value) ||
+        value<0 || value>23)
+      throw new ApiError(400,'Invalid report hour');
+    }else if(typeof value!=='boolean'){
+     throw new ApiError(400,'Boolean required');
+    }
+
+    await c.query(
+     `UPDATE community_report_settings
+      SET ${key}=$1,updated_at=now()
+      WHERE id=true`,
+     [value]
+    );
+   }
+
+   return {ok:true};
+  }
+ }
+
+ if(admin && route==='/v1/community/reports'
+    && method==='GET'){
+  return (await c.query(
+   `SELECT * FROM community_daily_reports
+    ORDER BY report_date DESC LIMIT 30`
+  )).rows;
  }
 
  if(route==='/v1/community/config'){

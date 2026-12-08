@@ -31,6 +31,9 @@ function mock(options:Record<string,boolean>={}){
       && sql.includes('SET last_seen_at=now()'))
     return {rows:[],rowCount:1};
 
+   if(sql.includes('INSERT INTO community_daily_activity'))
+    return {rows:[],rowCount:1};
+
    throw new Error('Unexpected query');
   }
  } as unknown as PoolClient;
