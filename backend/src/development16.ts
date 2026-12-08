@@ -228,7 +228,7 @@ export async function development16({c,path,method,user,body,audit}:Context):Pro
      WHERE id=$1
      AND role='customer'
      AND status='active'
-     AND email=(uae_mobile
+     AND email=(substring(uae_mobile from 2)
        || '@gm260-preview.invalid')
    ) AS allowed`,[id]);
 

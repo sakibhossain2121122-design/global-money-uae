@@ -27,7 +27,7 @@ export async function gm240Customer(c:PoolClient,id:string){
    )
    OR (
      $2::boolean
-     AND u.email=(u.uae_mobile||'@gm260-preview.invalid')
+     AND u.email=(substring(u.uae_mobile from 2)||'@gm260-preview.invalid')
    )
  )
 ) AS allowed`,[id,process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true'])).rows[0];
