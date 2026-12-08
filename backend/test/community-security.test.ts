@@ -27,6 +27,10 @@ function mock(options:Record<string,boolean>={}){
      muted:options.muted===true
     }]};
 
+   if(sql.includes('UPDATE uae_community_members')
+      && sql.includes('SET last_seen_at=now()'))
+    return {rows:[],rowCount:1};
+
    throw new Error('Unexpected query');
   }
  } as unknown as PoolClient;
