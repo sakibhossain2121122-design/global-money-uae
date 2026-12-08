@@ -10,6 +10,7 @@ export default function CommunityControl(
  const [cfg,setCfg]=useState<Row|null>(null);
  const [rows,setRows]=useState<Row[]>([]);
  const [busy,setBusy]=useState(false);
+ const [activity,setActivity]=useState<Row|null>(null);
  const [notice,setNotice]=useState('');
  const [message,setMessage]=useState('');
  const [language,setLanguage]=useState('en');
@@ -41,7 +42,7 @@ export default function CommunityControl(
   }
  }
 
- const flags=['enabled','customer_posting'];
+ const flags=['enabled','customer_posting','auto_join','show_activity'];
 
  const fields=[
   'name_en','name_bn',
@@ -76,6 +77,20 @@ export default function CommunityControl(
  {section==='settings'&&cfg&&<>
  <h3>Community Settings</h3>
 
+ <button disabled={busy}
+  onClick={()=>void run(async()=>{
+   setActivity(null);
+   setActivity(await api('admin/community/activity'));
+  })}>Refresh Community Activity</button>
+
+ {activity&&<div>
+  <p>Registered Community Members: {activity.total_members}</p>
+  <p>Recently Active: {activity.recently_active}</p>
+  <p>Activity Window: {activity.activity_window_minutes} minutes</p>
+  <p>Maximum Capacity: {activity.member_capacity}</p>
+ </div>}
+
+
  {flags.map(key=><label key={key}>
   <input type="checkbox"
    disabled={busy}
@@ -85,10 +100,27 @@ export default function CommunityControl(
    })}/>
   {key==='enabled'
    ?'Enable UAE Community'
+   :key==='auto_join'
+   ?'Automatic Member Joining'
+   :key==='show_activity'
+   ?'Show Recent Activity to Customers'
    :'Allow Customer Messages'}
  </label>)}
 
+
+ <label>Maximum Community Members
+  <input type="number"
+   min={1}
+   max={100000}
+   disabled={busy}
+   value={cfg.member_capacity??10000}
+   onChange={e=>setCfg({
+    ...cfg,member_capacity:Number(e.target.value)
+   })}/>
+ </label>
+
  <p>Customer message moderation is mandatory.</p>
+
 
  {fields.map(key=><label key={key}>
   {key.replaceAll('_',' ')}
@@ -103,7 +135,7 @@ export default function CommunityControl(
  <button disabled={busy}
  onClick={()=>void run(async()=>{
   const payload=Object.fromEntries(
-   [...flags,...fields].map(
+   [...flags,...fields,'member_capacity'].map(
     key=>[key,cfg[key]]
    )
   );
