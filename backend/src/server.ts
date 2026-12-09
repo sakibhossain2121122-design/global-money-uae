@@ -251,6 +251,15 @@ FROM customers c WHERE c.id=$1`,
   };
  }
 }
+else if(path==='/v1/push/status'){
+ if(user.role!=='customer')throw new ApiError(403,'Customer required');
+ if(method!=='GET')throw new ApiError(405,'Method not allowed');
+ if(!stagingRegistrationAllowed() || process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true')throw new ApiError(503,'Push registration unavailable');
+ const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Push database unavailable');
+ const consent=(await c.query("SELECT opted_in FROM notification_consent WHERE customer_id=$1 AND channel='push'",[actor])).rows[0];
+ result={opted_in:consent?.opted_in===true,delivery_enabled:false};
+}
 else if(path==='/v1/admin/push/status'){
  if(method!=='GET')throw new ApiError(405,'Method not allowed');
  if(!stagingRegistrationAllowed())throw new ApiError(503,'Push unavailable');
