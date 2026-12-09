@@ -251,6 +251,14 @@ FROM customers c WHERE c.id=$1`,
   };
  }
 }
+else if(path==='/v1/admin/push/status'){
+ if(method!=='GET')throw new ApiError(405,'Method not allowed');
+ if(!stagingRegistrationAllowed())throw new ApiError(503,'Push unavailable');
+ const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Push database unavailable');
+ const counts=(await c.query("SELECT count(*)::int AS eligible_devices FROM push_devices d JOIN sessions s ON s.token_hash=d.session_hash AND s.customer_id=d.customer_id JOIN customers u ON u.id=d.customer_id JOIN notification_consent n ON n.customer_id=d.customer_id AND n.channel='push' AND n.opted_in=true WHERE s.expires_at>now() AND u.status='active' AND u.role='customer'")).rows[0];
+ result={eligible_devices:counts.eligible_devices,registration_enabled:process.env.GM264_PUSH_REGISTRATION_ENABLED==='true',delivery_enabled:false};
+}
 else if(path==='/v1/push/device'){
  if(user.role!=='customer')throw new ApiError(403,'Customer required');
  if(!stagingRegistrationAllowed() || process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true')throw new ApiError(503,'Push registration unavailable');
