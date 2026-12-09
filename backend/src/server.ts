@@ -270,12 +270,16 @@ else if(path==='/v1/admin/push/status'){
 }
 else if(path==='/v1/push/device'){
  if(user.role!=='customer')throw new ApiError(403,'Customer required');
- if(!stagingRegistrationAllowed() || process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true')throw new ApiError(503,'Push registration unavailable');
+ if(!stagingRegistrationAllowed() || (method==='POST' && process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true'))throw new ApiError(503,'Push registration unavailable');
  const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
  if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Push database unavailable');
+ await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[actor]);
  if(method==='POST'){
   const b=await body(req);
   if(b.opted_in!==true||typeof b.token!=='string'||b.token.length<20||b.token.length>4096||/\s/.test(b.token))throw new ApiError(400,'Explicit consent and valid token required');
+  await c.query("DELETE FROM push_devices d WHERE d.customer_id=$1 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash=d.session_hash AND s.customer_id=d.customer_id AND s.expires_at>now())",[actor]);
+  const count=(await c.query("SELECT count(*)::int AS n FROM push_devices WHERE customer_id=$1 AND token<>$2",[actor,b.token])).rows[0];
+  if(count.n>=5)throw new ApiError(409,'Device limit reached');
   const device=await c.query("INSERT INTO push_devices(customer_id,token,session_hash) VALUES($1,$2,$3) ON CONFLICT(token) DO UPDATE SET session_hash=EXCLUDED.session_hash,updated_at=now() WHERE push_devices.customer_id=EXCLUDED.customer_id RETURNING id",[actor,b.token,digest(bearer)]);
   if(!device.rowCount)throw new ApiError(409,'Device already registered');
   await c.query("INSERT INTO notification_consent(customer_id,channel,opted_in) VALUES($1,'push',true) ON CONFLICT(customer_id,channel) DO UPDATE SET opted_in=true,updated_at=now()",[actor]);
