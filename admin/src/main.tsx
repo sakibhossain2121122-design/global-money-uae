@@ -4,10 +4,10 @@ import './style.css';
 import SupportControl from './support-chat/SupportControl';
 import CommunityControl from './community/CommunityControl';
 type Row = Record<string, unknown>;
-const tabs = ['users','support','support-chat','community','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','registration-applications','dev/kyc','balances','logos'] as const;
+const tabs = ['overview','users','support','support-chat','community','transactions','pricing','payment-methods','payment-accounts','payout-banks','deposit-requests','send-money-requests','audit','provider-rates','registration','registration-applications','dev/kyc','balances','logos'] as const;
 
 const labels: Record<string,string> = {
- users:'Customers',
+ overview:'Dashboard', users:'Customers',
  support:'Support','support-chat':'Chat Control',community:'UAE Community',
  transactions:'Transactions',
  pricing:'Rates & fees',
@@ -17,6 +17,27 @@ const labels: Record<string,string> = {
  'send-money-requests':'Send Money'
 };
 type Tab = typeof tabs[number];
+function LiveOverview({api}:{api:(path:string)=>Promise<any>}) {
+ const [data,setData]=useState<Record<string,number|null>>({});
+ const [busy,setBusy]=useState(false);
+ const [updated,setUpdated]=useState('');
+ async function refresh(){
+  setBusy(true);
+  const result:Record<string,number|null>={};
+  const jobs=[
+   ['admin/users', (v:any)=>{if(!Array.isArray(v))throw Error();const c=v.filter(r=>r.role==='customer');return {'Customer records returned':c.length,'Active account records':c.filter(r=>r.status==='active').length,'Other account records':c.filter(r=>r.status!=='active').length};}],
+   ['admin/community/activity',(v:any)=>({'Community members':v.total_members,'Recently active (5 min)':v.recently_active,'Community capacity':v.member_capacity})],
+   ['admin/support/chat/conversations',(v:any)=>{if(!Array.isArray(v))throw Error();return {'Open / waiting chats returned':v.filter(r=>['open','waiting'].includes(r.status)).length};}],
+   ['admin/deposit-requests',(v:any)=>{if(!Array.isArray(v))throw Error();return {'Pending Add Money records':v.filter(r=>['pending','under_review'].includes(r.status)).length};}],
+   ['admin/send-money-requests',(v:any)=>{if(!Array.isArray(v))throw Error();return {'Pending Send Money records':v.filter(r=>['pending','under_review'].includes(r.status)).length};}]
+  ] as const;
+  await Promise.all(jobs.map(async ([path,parse])=>{try{const values=Object.entries(parse(await api(path)));for(const [k,v] of values)result[k]=typeof v==='number'&&Number.isFinite(v)?v:null;}catch{result[path.replace('admin/','')+' unavailable']=null;}}));
+  setData(result);setUpdated(new Date().toLocaleString());setBusy(false);
+ }
+ React.useEffect(()=>{void refresh();},[]);
+ return <div className="editor"><h3>Live Customer Overview</h3><p>Read-only staging statistics. List-based counts cover returned records only, not database totals. Recent community activity is not live online presence.</p><button disabled={busy} onClick={()=>void refresh()}>{busy?'Loading...':'Refresh statistics'}</button><p>{updated?'Last refreshed: '+updated:''}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>{Object.entries(data).map(([k,v])=><div key={k} style={{border:'1px solid #ddd',borderRadius:8,padding:12}}><small>{k}</small><h2>{v??'Unavailable'}</h2></div>)}</div></div>;
+}
+
 function App() {
  const [token,setToken]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [tab,setTab]=useState<Tab>('users'),[rows,setRows]=useState<Row[]>([]),[rate,setRate]=useState(''),[form,setForm]=useState<Record<string,string>>({});
@@ -27,7 +48,7 @@ function App() {
   return response.json();
  }
  async function perform(work:()=>Promise<void>) {setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}}
- async function load(value:Tab=tab){setRows([]);setTab(value);setForm({});if(['balances','logos','support-chat','community'].includes(value))return;const data=await api('admin/'+(value==='registration'?'registration-settings':value));if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
+ async function load(value:Tab=tab){setRows([]);setTab(value);setForm({});if(['overview','balances','logos','support-chat','community'].includes(value))return;const data=await api('admin/'+(value==='registration'?'registration-settings':value));if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
  async function signIn(e:React.FormEvent){e.preventDefault();await perform(async()=>{const secret=password;setPassword('');const session=await api('auth/login','POST',{email,password:secret},'');const user=await api('me','GET',undefined,session.token);if(user.role!=='admin'){await api('auth/logout','POST',{},session.token);throw new Error('Administrator access required.');}const data=await api('admin/users','GET',undefined,session.token);setToken(session.token);setRows(data);setTab('users');setEmail('');});}
 
  const requestTab = tab==='deposit-requests' ||
@@ -107,7 +128,7 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
+ {tab==='overview'?<LiveOverview api={api}/>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
 <h3>Staging Registration Control</h3>
 <p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
 {typeof rows[0]?.enabled==='boolean'?<>
