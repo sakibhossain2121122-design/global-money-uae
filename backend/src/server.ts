@@ -264,7 +264,7 @@ else if(path.startsWith('/v1/admin/notifications/')){
  result=(await c.query('SELECT id,template_id,channel,status,created_at FROM notification_preview_history ORDER BY created_at DESC LIMIT 100')).rows;
  }else if(method==='POST' && path==='/v1/admin/notifications/templates'){
  const b=await body(req);
- if(!['sms','push','in_app','whatsapp'].includes(b.channel)||!['en','bn'].includes(b.language)||typeof b.name!=='string'||!b.name.trim()||b.name.length>100||typeof b.message!=='string'||!b.message.trim()||b.message.length>500) throw new ApiError(400,'Invalid template');
+ if(typeof b.channel!=='string'||!['sms','push','in_app','whatsapp'].includes(b.channel)||typeof b.language!=='string'||!['en','bn'].includes(b.language)||typeof b.name!=='string'||!b.name.trim()||b.name.length>100||typeof b.message!=='string'||!b.message.trim()||b.message.length>500) throw new ApiError(400,'Invalid template');
  result=(await c.query('INSERT INTO notification_templates(channel,language,name,message) VALUES($1,$2,$3,$4) RETURNING *',[b.channel,b.language,b.name.trim(),b.message.trim()])).rows[0];
  await audit('notification.template.create');status=201;
  }else if(method==='POST' && path==='/v1/admin/notifications/preview'){
