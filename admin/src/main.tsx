@@ -17,7 +17,12 @@ const labels: Record<string,string> = {
  'send-money-requests':'Send Money'
 };
 type Tab = typeof tabs[number];
-function LiveOverview({api}:{api:(path:string)=>Promise<any>}) {
+function LiveOverview({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}) {
+ const [capacity,setCapacity]=useState('10000');
+ const [sample,setSample]=useState('0');
+ const [notice,setNotice]=useState('');
+ async function saveCapacity(){const n=Number(capacity);if(!Number.isInteger(n)||n<1||n>100000){setNotice('Enter capacity from 1 to 100000');return;}setBusy(true);try{await api('admin/community/config','PATCH',{member_capacity:n});setNotice('Capacity saved');await refresh();}catch(e){setNotice(e instanceof Error?e.message:'Save failed');}finally{setBusy(false);}}
+
  const [data,setData]=useState<Record<string,number|null>>({});
  const [busy,setBusy]=useState(false);
  const [updated,setUpdated]=useState('');
@@ -32,10 +37,10 @@ function LiveOverview({api}:{api:(path:string)=>Promise<any>}) {
    ['admin/send-money-requests',(v:any)=>{if(!Array.isArray(v))throw Error();return {'Pending Send Money records':v.filter(r=>['pending','under_review'].includes(r.status)).length};}]
   ] as const;
   await Promise.all(jobs.map(async ([path,parse])=>{try{const values=Object.entries(parse(await api(path)));for(const [k,v] of values)result[k]=typeof v==='number'&&Number.isFinite(v)?v:null;}catch{result[path.replace('admin/','')+' unavailable']=null;}}));
-  setData(result);setUpdated(new Date().toLocaleString());setBusy(false);
+  setData(result);if(typeof result['Community capacity']==='number')setCapacity(String(result['Community capacity']));setUpdated(new Date().toLocaleString());setBusy(false);
  }
  React.useEffect(()=>{void refresh();},[]);
- return <div className="editor"><h3>Live Customer Overview</h3><p>Read-only staging statistics. List-based counts cover returned records only, not database totals. Recent community activity is not live online presence.</p><button disabled={busy} onClick={()=>void refresh()}>{busy?'Loading...':'Refresh statistics'}</button><p>{updated?'Last refreshed: '+updated:''}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>{Object.entries(data).map(([k,v])=><div key={k} style={{border:'1px solid #ddd',borderRadius:8,padding:12}}><small>{k}</small><h2>{v??'Unavailable'}</h2></div>)}</div></div>;
+ return <div className="editor"><h3>Live Customer Overview</h3><p>Read-only staging statistics. List-based counts cover returned records only, not database totals. Recent community activity is not live online presence.</p><button disabled={busy} onClick={()=>void refresh()}>{busy?'Loading...':'Refresh statistics'}</button><p>{updated?'Last refreshed: '+updated:''}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>{Object.entries(data).map(([k,v])=><div key={k} style={{border:'1px solid #ddd',borderRadius:8,padding:12}}><small>{k}</small><h2>{v??'Unavailable'}</h2></div>)}</div><h3>Community capacity control</h3><label>Maximum members<input type="number" min={1} max={100000} value={capacity} onChange={e=>setCapacity(e.target.value)}/></label><button disabled={busy} onClick={()=>void saveCapacity()}>Save capacity</button><p role="status">{notice}</p><h3>Sample statistics — admin preview only</h3><p>Illustrative planning number only. Not real customers, not saved to the server, not shown to customers.</p><label>Sample customer count<input type="number" min={0} max={100000} value={sample} onChange={e=>setSample(e.target.value)}/></label><p>Sample customers: {Math.max(0,Math.min(100000,Math.floor(Number(sample)||0))).toLocaleString()}</p></div>;
 }
 
 function App() {
