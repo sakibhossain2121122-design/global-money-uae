@@ -251,6 +251,24 @@ FROM customers c WHERE c.id=$1`,
   };
  }
 }
+else if(path==='/v1/push/device'){
+ if(user.role!=='customer')throw new ApiError(403,'Customer required');
+ if(!stagingRegistrationAllowed() || process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true')throw new ApiError(503,'Push registration unavailable');
+ const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Push database unavailable');
+ if(method==='POST'){
+  const b=await body(req);
+  if(b.opted_in!==true||typeof b.token!=='string'||b.token.length<20||b.token.length>4096||/\s/.test(b.token))throw new ApiError(400,'Explicit consent and valid token required');
+  const device=await c.query("INSERT INTO push_devices(customer_id,token,session_hash) VALUES($1,$2,$3) ON CONFLICT(token) DO UPDATE SET session_hash=EXCLUDED.session_hash,updated_at=now() WHERE push_devices.customer_id=EXCLUDED.customer_id RETURNING id",[actor,b.token,digest(bearer)]);
+  if(!device.rowCount)throw new ApiError(409,'Device already registered');
+  await c.query("INSERT INTO notification_consent(customer_id,channel,opted_in) VALUES($1,'push',true) ON CONFLICT(customer_id,channel) DO UPDATE SET opted_in=true,updated_at=now()",[actor]);
+  await audit('push.device.register');result={ok:true};status=201;
+ }else if(method==='DELETE'){
+  await c.query("DELETE FROM push_devices WHERE customer_id=$1",[actor]);
+  await c.query("UPDATE notification_consent SET opted_in=false,updated_at=now() WHERE customer_id=$1 AND channel='push'",[actor]);
+  await audit('push.consent.revoke');result={ok:true};
+ }else throw new ApiError(405,'Method not allowed');
+}
 else if(path.startsWith('/v1/admin/notifications/')){
  if(user.role!=='admin') throw new ApiError(403,'Admin required');
  if(!stagingRegistrationAllowed() || process.env.GM264_NOTIFICATION_PREVIEW_ENABLED!=='true') throw new ApiError(503,'Notification preview unavailable');
