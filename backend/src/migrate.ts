@@ -10,7 +10,7 @@ const registry = ['001_foundation.sql','002_payment_methods.sql','003_admin_cont
   '022_support_chat.sql',
   '023_uae_community.sql',
    '024_preview_kyc_documents.sql',
-  '025_community_control.sql','026_community_daily_reports.sql','027_notification_preview.sql'];
+  '025_community_control.sql','026_community_daily_reports.sql','027_notification_preview.sql','028_push_devices.sql'];
 const migrations = await Promise.all(registry.map(async file => {
   const sql = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
   return { version: file.slice(0, 3), sql, checksum: createHash('sha256').update(sql).digest('hex') };
