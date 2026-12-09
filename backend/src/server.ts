@@ -251,6 +251,30 @@ FROM customers c WHERE c.id=$1`,
   };
  }
 }
+else if(path.startsWith('/v1/admin/notifications/')){
+ if(user.role!=='admin') throw new ApiError(403,'Admin required');
+ if(!stagingRegistrationAllowed() || process.env.GM264_NOTIFICATION_PREVIEW_ENABLED!=='true') throw new ApiError(503,'Notification preview unavailable');
+ const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app') throw new ApiError(503,'Notification database unavailable');
+ if(method==='GET' && path==='/v1/admin/notifications/config'){
+ result={preview_only:true,sms_connected:false,push_connected:false,delivery_enabled:false};
+ }else if(method==='GET' && path==='/v1/admin/notifications/templates'){
+ result=(await c.query('SELECT * FROM notification_templates ORDER BY created_at DESC LIMIT 100')).rows;
+ }else if(method==='GET' && path==='/v1/admin/notifications/history'){
+ result=(await c.query('SELECT id,template_id,channel,status,created_at FROM notification_preview_history ORDER BY created_at DESC LIMIT 100')).rows;
+ }else if(method==='POST' && path==='/v1/admin/notifications/templates'){
+ const b=await body(req);
+ if(!['sms','push','in_app','whatsapp'].includes(b.channel)||!['en','bn'].includes(b.language)||typeof b.name!=='string'||!b.name.trim()||b.name.length>100||typeof b.message!=='string'||!b.message.trim()||b.message.length>500) throw new ApiError(400,'Invalid template');
+ result=(await c.query('INSERT INTO notification_templates(channel,language,name,message) VALUES($1,$2,$3,$4) RETURNING *',[b.channel,b.language,b.name.trim(),b.message.trim()])).rows[0];
+ await audit('notification.template.create');status=201;
+ }else if(method==='POST' && path==='/v1/admin/notifications/preview'){
+ const b=await body(req);
+ const template=(await c.query('SELECT id,channel FROM notification_templates WHERE id=$1',[uuid(b.template_id)])).rows[0];
+ if(!template)throw new ApiError(404,'Template not found');
+ result=(await c.query('INSERT INTO notification_preview_history(actor_id,template_id,channel) VALUES($1,$2,$3) RETURNING id,template_id,channel,status,created_at',[actor,template.id,template.channel])).rows[0];
+ await audit('notification.preview.create');status=201;
+ }else throw new ApiError(405,'Method not allowed');
+}
 else if(
  path.startsWith('/v1/community/') ||
  path.startsWith('/v1/admin/community/')
