@@ -3,16 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-  "start": "node src/server.ts",
-  "migrate": "node src/migrate.ts",
-  "bootstrap-admin": "node src/bootstrap-admin.ts",
-  "test": "node src/security.test.ts",
-  "typecheck": "tsc --noEmit",
-  "test:integration": "node test/integration.test.ts",
-  "test:payment-methods": "node --experimental-test-module-mocks test/payment-methods-readonly.test.mjs"
-},
-"dependencies": {
-    "pg": "8.16.3"
+    "start": "node src/server.ts",
+    "migrate": "node src/migrate.ts",
+    "bootstrap-admin": "node src/bootstrap-admin.ts",
+    "test": "node src/security.test.ts && node src/premium.test.ts && node test/gm204-pilot-auth.test.ts && node --test test/gm204-admin-bootstrap.test.ts",
+    "test:migrations": "node test/migrations-premium.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:integration": "node test/integration.test.ts",
+    "test:payment-methods": "node --experimental-test-module-mocks test/payment-methods-readonly.test.mjs",
+    "test:premium": "node test/premium-integration.test.ts",
+    "test:premium15": "node test/premium15-integration.test.ts",
+    "test:integrity": "node test/migration-integrity.test.ts",
+    "test:development": "node test/development16.test.ts"
+  },
+  "dependencies": {
+    "@img/sharp-wasm32": "^0.35.6",
+    "file-type": "^22.3.0",
+    "pg": "8.16.3",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

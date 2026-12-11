@@ -1,11 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import pg from 'pg';
-import {readFile} from 'node:fs/promises';
 const url=process.env.TEST_DATABASE_URL;
-if(!url || !new URL(url).pathname.endsWith('_test')) throw new Error('TEST_DATABASE_URL must point to a disposable database ending in _test');
+if(!url || new URL(url).hostname!=='127.0.0.1' || !new URL(url).pathname.endsWith('_test') || new URL(url).search) throw new Error('TEST_DATABASE_URL must point to a disposable local database ending in _test');
 const pool=new pg.Pool({connectionString:url});
 const port=3107;
 const child=spawn(process.execPath,['src/server.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,DATABASE_URL:url,PORT:String(port)},stdio:['ignore','ignore','pipe']});
@@ -17,7 +16,8 @@ async function request(path:string,method='GET',body?:unknown,token?:string){
 }
 try {
  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
- await pool.query(await readFile(new URL('../migrations/001_foundation.sql',import.meta.url),'utf8'));
+ // Exercise the current application schema using the same guarded migrator as staging.
+ execFileSync(process.execPath,['src/migrate.ts'],{cwd:new URL('..',import.meta.url),env:{...process.env,DATABASE_URL:url},stdio:'inherit'});
  let ready=false;
  for(let n=0;n<50;n++){try{const r=await fetch('http://127.0.0.1:'+port+'/health');if(r.ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}
  assert(ready,'API did not start');
@@ -66,7 +66,7 @@ try {
    } finally {await c.query('ROLLBACK');c.release();}
   });
   await t.test('audit records persisted',async()=>{const actions=(await pool.query('SELECT action FROM audit_logs')).rows.map(r=>r.action);assert(actions.includes('account.register'));assert(actions.includes('profile.update'));assert(actions.includes('admin.rate.configure'));});
-  await t.test('suspension revokes sessions',async()=>{const id=(await request('me','GET',undefined,bob)).body.id;await request('admin/users','PATCH',{id,status:'suspended'},admin);assert.equal((await request('me','GET',undefined,bob)).status,401);});
+  await t.test('suspension revokes sessions',async()=>{const id=(await request('me','GET',undefined,bob)).body.id;assert.equal((await request('admin/users','PATCH',{id,status:'suspended'},admin)).status,200);assert.equal((await request('me','GET',undefined,bob)).status,401);});
   await t.test('expired session rejected',async()=>{await pool.query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE customer_id=(SELECT id FROM customers WHERE email='admin@example.com')");assert.equal((await request('me','GET',undefined,admin)).status,401);});
   await t.test('logout revokes token',async()=>{assert.equal((await request('auth/logout','POST',{},alice)).status,200);assert.equal((await request('me','GET',undefined,alice)).status,401);});
  });

@@ -1,23 +1,82 @@
+import {community} from './community/community.ts';
+import { fileTypeFromBuffer } from 'file-type';
+import {readFile as readSampleReceipt} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
+import {development16} from './development16.ts';
+import {
+ listReplies,
+ saveReply,
+ disableReply
+} from './support-chat/replies.ts';
+
+import {
+ createConversation,
+ listConversations,
+ listMessages,
+ sendMessage
+} from './support-chat/live-chat.ts';
+
+import {
+ getSupportSettings,
+ updateSupportSettings
+} from './support-chat/settings.ts';
+
+import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
+import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
+import { premium15 } from './premium15.ts';
+import { logoManagement } from './logo-management.ts';
 import { ApiError, text, uuid, email, password, hashPassword, verifyPassword, token, digest, beneficiary, financialPosting, Limiter } from './security.ts';
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL required');
 const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:10, connectionTimeoutMillis:5000});
 pool.on('error', () => console.error(JSON.stringify({event:'database.connection.failed'})));
-const limiter = new Limiter(), authLimiter = new Limiter(10, 15*60000);
+const limiter = new Limiter(), authLimiter = new Limiter(
+process.env.LOCAL_LOGIN_TESTING === 'true' &&
+process.env.DEVELOPMENT_EDITION_ENABLED === 'true' &&
+process.env.NODE_ENV !== 'production' ? 10000 : 10,
+15*60000);
+const stagingLimits204 =
+  process.env.RENDER_SERVICE_NAME === 'global-money-uae-staging-204' &&
+  stagingRegistrationAllowed();
+
+const mobileLoginLimiter = new Limiter(60, 15*60000);
+const mobileRegisterLimiter = new Limiter(60, 15*60000);
+const emailAuthLimiter = new Limiter(60, 15*60000);
+const emailAccountLimiter = new Limiter(10, 15*60000);
+
+function allowAuth204(path:string, peer:string) {
+  if (!stagingLimits204) return authLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/login')
+    return mobileLoginLimiter.allow(peer);
+  if (path === '/v1/auth/mobile/register')
+    return mobileRegisterLimiter.allow(peer);
+  if (path === '/v1/auth/login')
+    return emailAuthLimiter.allow(peer);
+  return authLimiter.allow(peer);
+}
+
 const dummyHash = await hashPassword(token());
-async function body(req: IncomingMessage): Promise<Record<string,unknown>> {
+async function body(req: IncomingMessage, maxBytes = 16384): Promise<Record<string,unknown>> {
  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new ApiError(415,'JSON required');
  req.setEncoding('utf8');
- let value = ''; for await (const chunk of req) { value += chunk; if (Buffer.byteLength(value)>16384) throw new ApiError(413,'Request too large'); }
+ let value = ''; for await (const chunk of req) { value += chunk; if (Buffer.byteLength(value)>maxBytes) throw new ApiError(413,'Request too large'); }
  try { const parsed: unknown = JSON.parse(value); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error(); return parsed as Record<string,unknown>; }
  catch { throw new ApiError(400,'Invalid JSON'); }
 }
-function send(res: ServerResponse, status:number, data:unknown) { res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'",'Strict-Transport-Security':'max-age=31536000'}); res.end(JSON.stringify(data)); }
-const unavailable = /^\/v1\/(add-money|botim-money|payments|transfers|remittances|wallet\/credit|wallet\/debit|kyc\/documents)(\/|$)/;
+function send(res: ServerResponse, status:number, data:unknown) { if(status===429){
+ res.setHeader('Retry-After','900');
+ console.warn(JSON.stringify({
+  event:'rate_limit.rejected'
+ }));
+ }
+ res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'",'Strict-Transport-Security':'max-age=31536000'}); res.end(JSON.stringify(data)); }
+const unavailable = /^\/v1\/(add-money|botim-money|payments|payouts|transfers|remittances|wallet\/credit|wallet\/debit|kyc\/documents)(\/|$)/;
 const server = createServer(async (req,res) => {
  let actor: string | null = null;
- const c = await pool.connect().catch(() => null);
+ const c = await pool.connect().catch((e) => {
+ console.error('DB CONNECTION ERROR:', e.code || 'UNKNOWN');
+ return null;
+});
  if (!c) {send(res,503,{error:'Service unavailable'}); return;}
  try {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -28,10 +87,23 @@ const server = createServer(async (req,res) => {
   await c.query('BEGIN');
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
-  if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
-   if (!authLimiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
+  const mobilePath204=unifiedRegistrationPath204(path);
+  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req,
+    path==='/v1/auth/mobile/register' &&
+    process.env.GM260_PREVIEW_UPLOAD_ENABLED==='true'
+    ? (
+      process.env.GM264_GALLERY_UPLOAD_ENABLED==='true'
+      ? 14000000 : 65536
+    ) : 16384),audit});result=r.data;status=r.status;}
+  else if(path.startsWith('/v1/dev/auth/')){if(!authLimiter.allow(req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const d=await development16({c,path,method,user:null,body:()=>body(req),audit});result=d?.data;status=d?.status??200;}
+  else if (method==='POST' && ['/v1/auth/register','/v1/auth/login'].includes(path)) {
+   if (!allowAuth204(path,req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many attempts');
    const b=await body(req); const mail=email(b.email); const pass=password(b.password);
+   if(stagingLimits204 && path==='/v1/auth/login' &&
+      !emailAccountLimiter.allow(digest(mail)))
+     throw new ApiError(429,'Too many attempts');
    if(path.endsWith('register')) {
+    if(process.env.GM204_PILOT_AUTH_ENABLED==='true')throw new ApiError(503,'Use invited sample registration');
     const hash=await hashPassword(pass);
     const inserted=await c.query('INSERT INTO customers(email,password_hash,name) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',[mail,hash,text(b.name)]);
     if(inserted.rowCount) {actor=inserted.rows[0].id;await audit('account.register');}
@@ -51,9 +123,73 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
-   else if(method==='GET' && path==='/v1/me') result=user;
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
+   const gm240=gm240Paths.includes(path) && await gm240Gate(c);
+   if(gm240 && !path.startsWith('/v1/admin/')){
+     if(user.role!=='customer')throw new ApiError(403,'Customer required');
+     await gm240Customer(c,user.id);
+   }
+   const dev=await development16({c,path,method,user,body:()=>body(req),audit});
+   if(process.env.DEVELOPMENT_EDITION_ENABLED==='true'&&user.role!=='admin'&&method!=='GET'&&path!=='/v1/auth/logout'&&(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0].maintenance)throw new ApiError(503,'Development maintenance');
+   const logos=dev && path==='/v1/catalog-logos'
+ ? undefined : await logoManagement({
+ c,path,method,user,
+ body:()=>body(req,1500000),audit
+ });
+ const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
+   if(['/v1/admin/registration-settings','/v1/admin/registration-applications'].includes(path)){const r=await registration204({c,path,method,user,body:()=>body(req),audit});result=r.data;status=r.status;}
+   else if(premium){result=premium.data;status=premium.status??200;}
+   else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
+   else if(method==='GET' && path==='/v1/me') {
+     result=(await c.query(
+       `SELECT c.id,c.name,c.email,c.uae_mobile,
+c.status,c.role,c.customer_care_name,
+COALESCE(
+ (SELECT k.status FROM dev_kyc k
+  WHERE k.customer_id=c.id
+  ORDER BY k.created_at DESC,k.id DESC LIMIT 1),
+ 'unverified'
+) AS preview_kyc_status,
+false AS identity_verified
+FROM customers c WHERE c.id=$1`,
+       [actor]
+     )).rows[0];
+   }
    else if(method==='PATCH' && path==='/v1/me') {const b=await body(req);await c.query('UPDATE customers SET name=$1 WHERE id=$2',[text(b.name),actor]);await audit('profile.update');result={ok:true};}
+   else if(method==='POST' && path==='/v1/me/password') {
+     const b=await body(req);
+     const current=password(b.currentPassword);
+     const next=password(b.newPassword);
+
+     if(next!==b.confirmPassword)
+       throw new ApiError(400,'Passwords do not match');
+
+     if(current===next)
+       throw new ApiError(400,'Choose a different password');
+
+     const row=(await c.query(
+       'SELECT password_hash FROM customers WHERE id=$1 FOR UPDATE',
+       [actor]
+     )).rows[0];
+
+     if(!row || !await verifyPassword(current,row.password_hash))
+       throw new ApiError(400,'Current password is incorrect');
+
+     const hash=await hashPassword(next);
+
+     await c.query(
+       'UPDATE customers SET password_hash=$1 WHERE id=$2',
+       [hash,actor]
+     );
+
+     await c.query(
+       'DELETE FROM sessions WHERE customer_id=$1',
+       [actor]
+     );
+
+     await audit('profile.password.changed');
+     result={ok:true,signInRequired:true};
+   }
    else if(method==='GET' && path==='/v1/wallet') result={balance:null,currency:'AED',postingEnabled:false};
    else if(method==='GET' && path==='/v1/rates') result={pair:'AED/BDT',value:null,available:false};
    else if(method==='GET' && path==='/v1/kyc') result={status:'unavailable',documentsAccepted:false};
@@ -61,13 +197,263 @@ const server = createServer(async (req,res) => {
    else if(method==='GET' && path==='/v1/beneficiaries') result=(await c.query('SELECT id,name,provider,account,bank FROM beneficiaries WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
    else if(method==='POST' && path==='/v1/beneficiaries') {const b=beneficiary(await body(req));result=(await c.query('INSERT INTO beneficiaries(customer_id,name,provider,account,bank) VALUES($1,$2,$3,$4,$5) RETURNING id',[actor,b.name,b.provider,b.account,b.bank])).rows[0];await audit('beneficiary.create',(result as {id:string}).id);status=201;}
    else if(method==='DELETE' && /^\/v1\/beneficiaries\/[0-9a-f-]{36}$/.test(path)) {await c.query('DELETE FROM beneficiaries WHERE id=$1 AND customer_id=$2',[uuid(path.split('/').pop()),actor]);await audit('beneficiary.delete');result={ok:true};}
-   else if(method==='GET' && path==='/v1/support') result=(await c.query('SELECT id,subject,status,created_at FROM support_tickets WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
+   else if(
+ ['/v1/support/config',
+  '/v1/admin/support/config'].includes(path)
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_SUPPORT_CHAT_ENABLED!=='true')
+  throw new ApiError(503,'Support chat unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Support database unavailable');
+
+ if(path==='/v1/admin/support/config'){
+  if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+  if(method==='GET'){
+   result=await getSupportSettings(c);
+  }else if(method==='PATCH'){
+   result=await updateSupportSettings(c,await body(req));
+   await audit('admin.support.config.update');
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else{
+  if(method!=='GET')
+   throw new ApiError(405,'Method not allowed');
+
+  if(user.role!=='customer')
+   throw new ApiError(403,'Customer required');
+
+  const cfg=await getSupportSettings(c);
+
+  result={
+   chatbot_enabled:cfg.chatbot_enabled,
+   live_chat_enabled:cfg.live_chat_enabled,
+   whatsapp_enabled:cfg.whatsapp_enabled,
+   hotline_enabled:cfg.hotline_enabled,
+   group_enabled:cfg.group_enabled,
+   whatsapp_number:cfg.whatsapp_enabled
+    ?cfg.whatsapp_number:null,
+   hotline_number:cfg.hotline_enabled
+    ?cfg.hotline_number:null,
+   group_url:cfg.group_enabled
+    ?cfg.group_url:null,
+   welcome_message:cfg.welcome_message
+  };
+ }
+}
+else if(
+ path.startsWith('/v1/community/') ||
+ path.startsWith('/v1/admin/community/')
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_COMMUNITY_ENABLED!=='true')
+  throw new ApiError(503,'Community unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Community database unavailable');
+
+ const payload=method==='GET'?{}:await body(req);
+
+ result=await community(
+  c,user,path,method,payload
+ );
+
+ if(method!=='GET')
+  await audit('community.'+String(method).toLowerCase());
+
+ if(method==='POST')status=201;
+}
+else if(
+ path.startsWith('/v1/support/chat/') ||
+ path.startsWith('/v1/admin/support/chat/')
+){
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM260_SUPPORT_CHAT_ENABLED!=='true')
+  throw new ApiError(503,'Support chat unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging' ||
+    ident?.role!=='gm_app')
+  throw new ApiError(503,'Support database unavailable');
+
+ const adminRoute=path.startsWith('/v1/admin/');
+
+ if(adminRoute && user.role!=='admin')
+  throw new ApiError(403,'Admin required');
+
+ if(!adminRoute && user.role!=='customer')
+  throw new ApiError(403,'Customer required');
+
+ const route=path.replace('/v1/admin/','/v1/');
+
+ if(route==='/v1/support/chat/replies'){
+ if(!adminRoute || user.role!=='admin')
+  throw new ApiError(403,'Admin required');
+
+ if(method==='GET'){
+  result=await listReplies(c,user);
+
+ }else if(method==='POST'){
+  const b=await body(req);
+  if(b.id!==undefined)
+   throw new ApiError(400,'New reply required');
+
+  result=await saveReply(c,user,b);
+  await audit('support.bot.reply.create');
+  status=201;
+
+ }else if(method==='PATCH'){
+  const b=await body(req);
+  if(b.id===undefined)
+   throw new ApiError(400,'Reply ID required');
+
+  result=await saveReply(c,user,b);
+  await audit('support.bot.reply.update');
+
+ }else if(method==='DELETE'){
+  const b=await body(req);
+  result=await disableReply(c,user,b.id);
+  await audit('support.bot.reply.disable');
+
+ }else{
+  throw new ApiError(405,'Method not allowed');
+ }
+}
+else if(route==='/v1/support/chat/conversations'){
+  if(method==='GET'){
+   result=await listConversations(c,user);
+  }else if(method==='POST' && !adminRoute){
+   result=await createConversation(c,user);
+   await audit('support.chat.create');
+   status=201;
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else if(route==='/v1/support/chat/messages'){
+  if(method==='GET'){
+   const id=new URL(
+    req.url??'/','http://localhost'
+   ).searchParams.get('conversation_id');
+
+   result=await listMessages(c,user,id);
+
+  }else if(method==='POST'){
+   result=await sendMessage(
+    c,user,await body(req)
+   );
+
+   await audit('support.chat.message');
+   status=201;
+  }else{
+   throw new ApiError(405,'Method not allowed');
+  }
+ }else{
+  throw new ApiError(404,'Chat route not found');
+ }
+}
+else if(method==='GET' && path==='/v1/support') result=(await c.query('SELECT id,subject,status,created_at FROM support_tickets WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[actor])).rows;
    else if(method==='POST' && path==='/v1/support') {const b=await body(req);result=(await c.query('INSERT INTO support_tickets(customer_id,subject,message) VALUES($1,$2,$3) RETURNING id',[actor,text(b.subject),text(b.message,1,2000)])).rows[0];await audit('support.create');status=201;}
-   else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELECT id,email,name,status,role FROM customers ORDER BY created_at DESC LIMIT 100')).rows;
+
+else if(method==='POST' && path==='/v1/admin/users') {
+ if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+ if(process.env.NODE_ENV!=='development' ||
+    process.env.DEVELOPMENT_EDITION_ENABLED!=='true' ||
+    process.env.SYNTHETIC_REQUESTS_ENABLED!=='true')
+   throw new ApiError(503,'Sample account creation disabled');
+
+ const b=await body(req);
+ if(b.sampleOnly!==true)
+   throw new ApiError(400,'Sample account required');
+
+ let mobile=text(b.mobile,9,13);
+ if(/^05[024568][0-9]{7}$/.test(mobile))
+   mobile='+971'+mobile.slice(1);
+
+ if(!/^\+9715[024568][0-9]{7}$/.test(mobile))
+   throw new ApiError(400,'Valid UAE mobile required');
+
+ const pass=password(b.password);
+ if(pass!==b.confirmPassword)
+   throw new ApiError(400,'Passwords do not match');
+
+ const mail=mobile.slice(1)+'@uae.invalid';
+ const hash=await hashPassword(pass);
+
+ const row=(await c.query(
+ 'INSERT INTO customers(name,email,uae_mobile,password_hash,created_by,customer_care_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id',
+ [text(b.name),mail,mobile,hash,user.id,user.name]
+ )).rows[0];
+
+ if(!row)
+   throw new ApiError(409,'Sample account already exists');
+
+ await audit('admin.customer.create',row.id);
+ result={id:row.id,synthetic:true,phoneVerified:false};
+ status=201;
+}
+
+else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELECT id,email,name,uae_mobile,customer_care_name,status,role FROM customers ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/support') result=(await c.query('SELECT id,customer_id,subject,message,status FROM support_tickets ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/transactions') result=(await c.query('SELECT id,customer_id,status,created_at FROM transactions ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/rates') result=(await c.query('SELECT pair,value,updated_at FROM rates')).rows;
-   else if(method==='PATCH' && path==='/v1/admin/users') {
+   else if(method==='PATCH' && path==='/v1/admin/customer-profile') {
+ const b=await body(req);
+ if(user.role!=='admin')
+   throw new ApiError(403,'Admin required');
+
+ if(!stagingRegistrationAllowed())
+   throw new ApiError(503,'Preview unavailable');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+   throw new ApiError(503,'Sample database unavailable');
+
+ if(Object.keys(b).some(k=>
+   !['id','name','customer_care_name'].includes(k)))
+   throw new ApiError(400,'Unsupported field');
+
+ const id=uuid(b.id);
+ const name=text(b.name,1,100);
+ const officer=b.customer_care_name===null
+   ?null:text(b.customer_care_name,1,100);
+
+ const updated=await c.query(
+  `UPDATE customers
+   SET name=$1,customer_care_name=$2
+   WHERE id=$3 AND role='customer'
+   RETURNING id`,
+  [name,officer,id]
+ );
+
+ if(!updated.rowCount)
+   throw new ApiError(404,'Customer not found');
+
+ await audit('admin.customer.profile.update',id);
+ result={ok:true};
+
+} else if(method==='PATCH' && path==='/v1/admin/users') {
     const b=await body(req);const id=uuid(b.id);if(id===actor)throw new ApiError(400,'Cannot suspend your own account');
     if(!['active','suspended'].includes(String(b.status))) throw new ApiError(400,'Invalid status');
     await c.query('UPDATE customers SET status=$1 WHERE id=$2',[b.status,id]);
@@ -78,7 +464,556 @@ const server = createServer(async (req,res) => {
    } else if(method==='PUT' && path==='/v1/admin/rates') {
     const b=await body(req);const value=text(b.value,1,20);if(!/^\d{1,10}(\.\d{1,6})?$/.test(value)||Number(value)<=0)throw new ApiError(400,'Invalid rate');
     await c.query("INSERT INTO rates(pair,value) VALUES('AED/BDT',$1) ON CONFLICT(pair) DO UPDATE SET value=$1,updated_at=now()",[value]);await audit('admin.rate.configure','AED/BDT');result={ok:true,customerVisible:false};
-   } else if (method === 'GET' && path === '/v1/payment-methods') {
+   
+} else if (method === 'POST' && (
+  path === '/v1/deposit-requests' ||
+  path === '/v1/deposit-requests/gallery'
+)) {
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  if (user.role !== 'customer')
+    throw new ApiError(403,'Customer access required');
+
+  const b = await body(req,
+    path === '/v1/deposit-requests/gallery' && (gm240 || (process.env.NODE_ENV === 'development' && process.env.DEVELOPMENT_EDITION_ENABLED === 'true'))
+      ? 16 * 1024 * 1024 : 16384);
+  if(!/^[0-9]{1,6}(\.[0-9]{1,2})?$/.test(String(b.amountAed)))throw new ApiError(400,'Exact decimal amount required');
+  const amount = Number(b.amountAed);
+  const limit=(await c.query('SELECT min_aed,max_aed FROM service_limits WHERE service=$1 AND enabled=true',[path.includes('deposit')?'add_money':'send_money'])).rows[0];
+  if(limit&&(amount<Number(limit.min_aed)||amount>Number(limit.max_aed)))throw new ApiError(400,'Outside configured staging limits');
+  const methodId = text(b.paymentMethodId,1,80);
+  const key = text(b.idempotencyKey,1,80);
+  const fixture = text(b.receiptFixtureKey,1,80);
+
+  if (!Number.isFinite(amount) || amount < 0.01 || amount > 100000)
+    throw new ApiError(400,'Invalid amount');
+
+  if (!/^synthetic:[a-z0-9_-]+$/.test(fixture))
+    throw new ApiError(400,'Synthetic fixture required');
+
+  const pm = await c.query(
+    'SELECT m.id FROM payment_methods m WHERE m.id=$1 AND m.enabled=false AND m.staging_enabled=true AND (NOT $2::boolean OR EXISTS (SELECT 1 FROM staging_payment_accounts a WHERE a.payment_method_id=m.id AND a.enabled=true))',
+    [methodId,gm240]
+  );
+  if (!pm.rowCount)
+    throw new ApiError(400,'Invalid payment method');
+
+  const galleryUpload =
+    path === '/v1/deposit-requests/gallery';
+
+  let galleryImage: Buffer | null = null;
+  let galleryMime: string | null = null;
+
+  if (galleryUpload) {
+    if (!gm240 && (process.env.NODE_ENV !== 'development' || process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')) throw new ApiError(503,'Gallery test disabled');
+
+    const encoded = b.receiptImage;
+
+    if (typeof encoded !== 'string' ||
+        encoded.length > 4 * Math.ceil(5 * 1024 * 1024 / 3))
+      throw new ApiError(400,'Invalid sample image');
+
+    const bytes = Buffer.from(encoded,'base64');
+    if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024)
+      throw new ApiError(413,'Sample image too large');
+
+    const detected = await fileTypeFromBuffer(bytes).catch(() => undefined);
+
+    if (!detected ||
+        !['image/jpeg','image/png','image/webp'].includes(detected.mime))
+      throw new ApiError(400,'Invalid test receipt image');
+
+    galleryMime = detected.mime;
+
+    galleryImage = bytes;
+  }
+
+  const created = await c.query(
+    `INSERT INTO deposit_requests
+    (customer_id,payment_method_id,amount_aed,
+     customer_reference,receipt_fixture_key,
+     fixture_only,idempotency_key,
+     sample_receipt_image,sample_receipt_mime)
+    VALUES($1,$2,$3,$4,$5,true,$6,$7,$8)
+    ON CONFLICT (customer_id,idempotency_key)
+    WHERE idempotency_key IS NOT NULL
+    DO NOTHING RETURNING id,status`,
+    [actor,methodId,amount.toFixed(2),fixture,fixture,key,
+    galleryUpload ? galleryImage :
+    process.env.DEVELOPMENT_EDITION_ENABLED==='true'
+      ? await readSampleReceipt(new URL(
+          b.sampleReceipt === 'B'
+            ? '../fixtures/sample-receipt-b.png'
+            : '../fixtures/sample-receipt-a.png',
+          import.meta.url))
+      : null,
+    galleryUpload ? galleryMime :
+    process.env.DEVELOPMENT_EDITION_ENABLED==='true'
+      ? 'image/png' : null]
+  );
+
+  if (!created.rowCount)
+    throw new ApiError(409,'Duplicate request');
+
+  await audit('deposit.fixture.create',created.rows[0].id);
+  status=201;
+  result={...created.rows[0],fixtureOnly:true,postingEnabled:false};
+
+} else if (method === 'GET' && path === '/v1/deposit-requests') {
+  result=(await c.query(
+    `SELECT id,payment_method_id,amount_aed,status,
+     fixture_only,created_at,updated_at,transaction_reference,reference_updated_at
+     FROM deposit_requests
+     WHERE customer_id=$1 AND fixture_only=true
+     ORDER BY created_at DESC LIMIT 100`,
+    [actor]
+  )).rows;
+
+
+} else if (method === 'POST' && path === '/v1/admin/sample-receipt') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  if (!gm240 && process.env.DEVELOPMENT_EDITION_ENABLED !== 'true')
+    throw new ApiError(503,'Sample receipts disabled');
+
+  const b = await body(req);
+  const id = uuid(b.id);
+
+  const receipt = (await c.query(
+    `SELECT sample_receipt_mime,
+     encode(sample_receipt_image,'base64') AS image
+     FROM deposit_requests
+     WHERE id=$1 AND fixture_only=true`,
+    [id]
+  )).rows[0];
+
+  if (!receipt || !receipt.image)
+    throw new ApiError(404,'Sample receipt unavailable');
+
+  await audit('deposit.fixture.receipt.view',id);
+
+  result={
+    ...receipt,
+    sampleOnly:true
+  };
+
+} else if (method === 'GET' && path === '/v1/admin/deposit-requests') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  result=(await c.query(
+    `SELECT id,customer_id,payment_method_id,
+       receipt_fixture_key,
+       amount_aed,status,fixture_only,
+     created_at,updated_at,transaction_reference,reference_updated_at
+     FROM deposit_requests
+     WHERE fixture_only=true
+     ORDER BY created_at DESC LIMIT 100`
+  )).rows;
+
+} else if (method === 'PATCH' && path === '/v1/admin/deposit-requests') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  const b=await body(req);
+  const id=uuid(b.id);
+  const next=String(b.status);
+  const trx = next==='successful'
+    ? String(b.transactionReference ?? '').trim().toUpperCase()
+    : null;
+
+  if (next==='successful' &&
+      !/^TEST-[A-Z0-9-]{3,60}$/.test(trx ?? ''))
+    throw new ApiError(400,'Valid test TRX ID required');
+
+  const found=await c.query(
+    `SELECT status,customer_id FROM deposit_requests
+     WHERE id=$1 AND fixture_only=true
+     FOR UPDATE`,[id]
+  );
+
+  if (!found.rowCount)
+    throw new ApiError(404,'Request not found');
+
+  if(gm240)await gm240Customer(c,found.rows[0].customer_id);
+  const current=found.rows[0].status;
+  if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
+
+  const allowed =
+    (current==='pending' &&
+     ['under_review','successful','rejected','cancelled'].includes(next))
+    ||
+    (current==='under_review' &&
+     ['successful','rejected','cancelled'].includes(next));
+
+  if (!allowed)
+    throw new ApiError(409,'Invalid status transition');
+
+  await c.query(
+    `UPDATE deposit_requests
+     SET status=$1,reviewed_by=$2,
+     reviewed_at=now(),updated_at=now(),
+       transaction_reference=$4,
+       reference_updated_at=CASE
+         WHEN $4::text IS NOT NULL THEN now()
+         ELSE NULL END,
+       reference_updated_by=CASE
+         WHEN $4::text IS NOT NULL THEN $2::uuid
+         ELSE NULL END
+     WHERE id=$3 AND fixture_only=true`,
+    [next,actor,id,trx]
+  );
+
+  if (
+    next === 'successful' && (gm240 || (process.env.DEVELOPMENT_EDITION_ENABLED === 'true' && process.env.NODE_ENV === 'development' && process.env.SYNTHETIC_REQUESTS_ENABLED === 'true'))
+  ) {
+    const control = (await c.query(
+      'SELECT balance_enabled FROM development_control WHERE id=true FOR SHARE'
+    )).rows[0];
+
+    if (!control?.balance_enabled)
+      throw new ApiError(503,'Preview balance disabled');
+
+    const deposit = (await c.query(
+      `SELECT customer_id,
+       (amount_aed*100)::bigint AS delta_minor
+       FROM deposit_requests
+       WHERE id=$1 AND fixture_only=true`,
+      [id]
+    )).rows[0];
+
+    if (!deposit)
+      throw new ApiError(404,'Request not found');
+
+    await c.query(
+      'SELECT id FROM customers WHERE id=$1 FOR UPDATE',
+      [deposit.customer_id]
+    );
+
+    await c.query(
+      `INSERT INTO dev_balance_events
+       (customer_id,actor_id,delta_minor,reason,idempotency_key)
+       VALUES($1,$2,$3,$4,$5)`,
+      [deposit.customer_id,actor,deposit.delta_minor,
+       'TEST-DEPOSIT-'+id,id]
+    );
+
+    await audit('dev.balance.deposit',id);
+  }
+
+  await audit('deposit.fixture.review',id);
+
+  result={
+    id,status:next,
+    fixtureOnly:true,
+    postingEnabled:false
+  };
+
+
+} else if (method === 'POST' && path === '/v1/send-money-requests') {
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  if (user.role !== 'customer')
+    throw new ApiError(403,'Customer access required');
+
+  const b = await body(req);
+  if(!/^[0-9]{1,6}(\.[0-9]{1,2})?$/.test(String(b.amountAed)))throw new ApiError(400,'Exact decimal amount required');
+  const amount = Number(b.amountAed);
+  const limit=(await c.query('SELECT min_aed,max_aed FROM service_limits WHERE service=$1 AND enabled=true',[path.includes('deposit')?'add_money':'send_money'])).rows[0];
+  if(limit&&(amount<Number(limit.min_aed)||amount>Number(limit.max_aed)))throw new ApiError(400,'Outside configured staging limits');
+  const beneficiaryId = uuid(b.beneficiaryId);
+  const key = text(b.idempotencyKey,1,80);
+
+  if (!Number.isFinite(amount) || amount < 0.01 || amount > 100000)
+    throw new ApiError(400,'Invalid amount');
+
+  if (!/^synthetic:[a-z0-9_-]+$/.test(key))
+    throw new ApiError(400,'Synthetic request required');
+
+  const owner = await c.query(
+    'SELECT id,provider,name,account,bank FROM beneficiaries WHERE id=$1 AND customer_id=$2',
+    [beneficiaryId,actor]
+  );
+
+  if (!owner.rowCount)
+    throw new ApiError(404,'Beneficiary not found');
+
+  const provider = owner.rows[0].provider;
+
+  const pricing = (await c.query(
+    'SELECT provider,rate,fee_aed,min_aed,max_aed,enabled FROM provider_rates WHERE provider=$1',
+    [provider]
+  )).rows[0];
+
+  if (!pricing || !pricing.enabled || pricing.rate == null)
+    throw new ApiError(409,'Provider rate unavailable');
+
+  if (amount < Number(pricing.min_aed) || amount > Number(pricing.max_aed))
+    throw new ApiError(400,'Outside provider limits');
+
+  const created = await c.query(
+    `INSERT INTO service_requests
+    (customer_id,request_type,amount_aed,beneficiary_id,idempotency_key,customer_note,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot)
+    VALUES($1,'send_money',$2,$3,$4,'Synthetic request only',$5,$6,$7,round($2::numeric*$6::numeric,2),$8,$9,$10)
+    ON CONFLICT(customer_id,idempotency_key)
+    WHERE idempotency_key IS NOT NULL
+    DO NOTHING RETURNING id,status,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot`,
+    [actor,amount.toFixed(2),beneficiaryId,key,provider,pricing.rate,pricing.fee_aed,owner.rows[0].name,owner.rows[0].account,owner.rows[0].bank]
+  );
+
+  if (!created.rowCount)
+    throw new ApiError(409,'Duplicate request');
+
+  const id = created.rows[0].id;
+
+  await c.query(
+    `INSERT INTO service_request_events
+    (request_id,actor_id,new_status)
+    VALUES($1,$2,'pending')`,
+    [id,actor]
+  );
+
+  await audit('send.fixture.create',id);
+
+  status=201;
+  result={
+    ...created.rows[0],
+    fixtureOnly:true,
+    postingEnabled:false,
+    payoutEnabled:false
+  };
+
+} else if (method === 'GET' && path === '/v1/send-money-requests') {
+  if (user.role !== 'customer')
+    throw new ApiError(403,'Customer access required');
+
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  result=(await c.query(
+    `SELECT id,amount_aed,beneficiary_id,status,created_at,updated_at,transaction_reference,reference_updated_at,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot
+    FROM service_requests
+    WHERE customer_id=$1
+    AND request_type='send_money'
+    AND customer_note='Synthetic request only'
+    AND idempotency_key LIKE 'synthetic:%'
+    ORDER BY created_at DESC LIMIT 100`,
+    [actor]
+  )).rows;
+
+
+} else if (method === 'GET' && path === '/v1/admin/send-money-requests') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  result=(await c.query(
+    `SELECT id,customer_id,beneficiary_id,
+      amount_aed,status,created_at,updated_at,transaction_reference,reference_updated_at,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot
+     FROM service_requests
+     WHERE request_type='send_money'
+       AND customer_note='Synthetic request only'
+       AND idempotency_key LIKE 'synthetic:%'
+     ORDER BY created_at DESC LIMIT 100`
+  )).rows;
+
+} else if (method === 'PATCH' && path === '/v1/admin/send-money-requests') {
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  if (!gm240 && process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  const b=await body(req);
+  const id=uuid(b.id);
+  const next=String(b.status);
+  const trx = next==='successful'
+    ? String(b.transactionReference ?? '').trim().toUpperCase()
+    : null;
+
+  if (next==='successful' &&
+      !/^TEST-[A-Z0-9-]{3,60}$/.test(trx ?? ''))
+    throw new ApiError(400,'Valid test TRX ID required');
+
+  const found=await c.query(
+    `SELECT status,customer_id,
+    ((amount_aed+coalesce(fee_aed_snapshot,0))*100)::bigint AS debit_minor
+    FROM service_requests
+     WHERE id=$1 AND request_type='send_money'
+       AND customer_note='Synthetic request only'
+       AND idempotency_key LIKE 'synthetic:%'
+     FOR UPDATE`,[id]
+  );
+
+  if (!found.rowCount)
+    throw new ApiError(404,'Request not found');
+
+  if(gm240)await gm240Customer(c,found.rows[0].customer_id);
+  const current=found.rows[0].status;
+  if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
+
+  const allowed=
+    (current==='pending' &&
+      ['under_review','successful','rejected','cancelled'].includes(next))
+    ||
+    (current==='under_review' &&
+      ['successful','rejected','cancelled'].includes(next));
+
+  if (!allowed)
+    throw new ApiError(409,'Invalid status transition');
+
+  if(next==='successful'){
+    if(!gm240 && (process.env.NODE_ENV!=='development' || process.env.DEVELOPMENT_EDITION_ENABLED!=='true'))
+      throw new ApiError(503,'Preview debit unavailable');
+
+    const control=(await c.query(
+      'SELECT balance_enabled FROM development_control WHERE id=true FOR SHARE'
+    )).rows[0];
+
+    if(!control?.balance_enabled)
+      throw new ApiError(503,'Preview balance disabled');
+
+    const customerId=found.rows[0].customer_id;
+    const debit=BigInt(found.rows[0].debit_minor);
+
+    if(debit<=0n || debit>10000000n)
+      throw new ApiError(400,'Invalid preview debit');
+
+    await c.query(
+      'SELECT id FROM customers WHERE id=$1 FOR UPDATE',
+      [customerId]
+    );
+
+    const balance=BigInt((await c.query(
+      'SELECT coalesce(sum(delta_minor),0)::text AS n FROM dev_balance_events WHERE customer_id=$1',
+      [customerId]
+    )).rows[0].n);
+
+    if(balance<debit)
+      throw new ApiError(409,'Insufficient preview balance');
+
+    await c.query(
+      `INSERT INTO dev_balance_events
+       (customer_id,actor_id,delta_minor,reason,idempotency_key)
+       VALUES($1,$2,$3,$4,$5)`,
+      [customerId,actor,(-debit).toString(),
+       'TEST-SEND-'+id,id]
+    );
+
+    await audit('dev.balance.send',id);
+  }
+
+
+  await c.query(
+    `UPDATE service_requests
+     SET status=$1,reviewed_by=$2,
+       reviewed_at=now(),updated_at=now(),
+       transaction_reference=$4,
+       reference_updated_at=CASE
+         WHEN $4::text IS NOT NULL THEN now()
+         ELSE NULL END,
+       reference_updated_by=CASE
+         WHEN $4::text IS NOT NULL THEN $2::uuid
+         ELSE NULL END
+     WHERE id=$3`,
+    [next,actor,id,trx]
+  );
+
+  await c.query(
+    `INSERT INTO service_request_events
+     (request_id,actor_id,previous_status,new_status)
+     VALUES($1,$2,$3,$4)`,
+    [id,actor,current,next]
+  );
+
+  await audit('send.fixture.review',id);
+
+  result={
+    id,status:next,
+    fixtureOnly:true,
+    postingEnabled:false,
+    payoutEnabled:false
+  };
+
+} else if (method === 'PATCH' &&
+  ['/v1/admin/deposit-reference',
+   '/v1/admin/send-money-reference'].includes(path)) {
+
+  if (user.role !== 'admin')
+    throw new ApiError(403,'Admin access required');
+
+  if (process.env.SYNTHETIC_REQUESTS_ENABLED !== 'true')
+    throw new ApiError(503,'Synthetic requests disabled');
+
+  const b=await body(req);
+  const id=uuid(b.id);
+  const trx=String(b.transactionReference ?? '')
+    .trim().toUpperCase();
+
+  if (!/^TEST-[A-Z0-9-]{3,60}$/.test(trx))
+    throw new ApiError(400,'Valid test TRX ID required');
+
+  const deposit=path==='/v1/admin/deposit-reference';
+
+  const table=deposit
+    ? 'deposit_requests'
+    : 'service_requests';
+
+  const filter=deposit
+    ? 'fixture_only=true'
+    : "request_type='send_money' AND customer_note='Synthetic request only' AND idempotency_key LIKE 'synthetic:%'";
+
+  const found=await c.query(
+    `SELECT status,transaction_reference
+     FROM ${table}
+     WHERE id=$1 AND ${filter}
+     FOR UPDATE`,[id]
+  );
+
+  if (!found.rowCount)
+    throw new ApiError(404,'Request not found');
+
+  if (found.rows[0].status !== 'successful')
+    throw new ApiError(409,'Successful test request required');
+
+  if (found.rows[0].transaction_reference !== trx) {
+    try {
+      await c.query(
+        `UPDATE ${table}
+         SET transaction_reference=$1,
+         reference_updated_by=$2,
+         reference_updated_at=now(),
+         updated_at=now()
+         WHERE id=$3 AND ${filter}`,
+        [trx,actor,id]
+      );
+    } catch(e) {
+      if ((e as {code?:string}).code==='23505')
+        throw new ApiError(409,'Duplicate test TRX ID');
+      throw e;
+    }
+
+    await audit(
+      deposit ? 'deposit.reference.edit'
+              : 'send.reference.edit',id
+    );
+  }
+
+  result={
+    id,
+    status:'successful',
+    transactionReference:trx,
+    fixtureOnly:true,
+    postingEnabled:false,
+    payoutEnabled:false
+  };
+
+} else if (method === 'GET' && path === '/v1/payment-methods') {
   result = (await c.query(
     'SELECT id, name, country, currency, logo_url, display_order, enabled FROM payment_methods ORDER BY display_order, id'
   )).rows.map(({ enabled, ...method }) => ({ ...method, enabled: false }));
@@ -87,12 +1022,19 @@ const server = createServer(async (req,res) => {
   await c.query('COMMIT');send(res,status,result);
  } catch(e) {
   await c.query('ROLLBACK').catch(()=>{});
-  const status=e instanceof ApiError?e.status:500;
+  const status=e instanceof ApiError?e.status:((e as {code?:string}).code==='23505'?409:500);
   // Never log passwords, tokens, beneficiary accounts, request bodies or raw SQL errors.
-  console.error(JSON.stringify({event:'request.rejected',actor,status}));
+  console.error(JSON.stringify({
+event:'request.rejected',
+actor,status,
+dbCode: process.env.LOCAL_LOGIN_TESTING === 'true' &&
+process.env.NODE_ENV === 'development' &&
+e && typeof e === 'object' && 'code' in e
+? String(e.code) : undefined
+}));
   send(res,status,{error:e instanceof ApiError?e.message:'Request could not be completed'});
  } finally {c.release();}
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
-server.listen(Number(process.env.PORT ?? 3000),'0.0.0.0');
+server.listen(Number(process.env.PORT ?? 3000),process.env.RENDER === 'true' ? '0.0.0.0' : '127.0.0.1');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>{void pool.end();}));
