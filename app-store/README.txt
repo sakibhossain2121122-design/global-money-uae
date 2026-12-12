@@ -1,0 +1,1 @@
+Extract all files into one folder. Open index.html or upload the entire folder to a static web host. For Termux local preview, cd into the extracted folder and run python -m http.server 8080 --bind 127.0.0.1 then open http://127.0.0.1:8080. The APK is unchanged. This is an independent static website, not Google Play. No admin upload backend is included.
