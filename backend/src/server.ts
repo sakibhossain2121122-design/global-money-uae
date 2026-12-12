@@ -1,3 +1,4 @@
+import {sendTestPush} from './firebase/sender.ts';
 import {startCommunityReportScheduler} from './community/report-scheduler.ts';
 import {community} from './community/community.ts';
 import { fileTypeFromBuffer } from 'file-type';
@@ -40,6 +41,7 @@ const stagingLimits204 =
   process.env.RENDER_SERVICE_NAME === 'global-money-uae-staging-204' &&
   stagingRegistrationAllowed();
 
+const pushTestLimiter = new Limiter(1, 60000);
 const mobileLoginLimiter = new Limiter(60, 15*60000);
 const mobileRegisterLimiter = new Limiter(60, 15*60000);
 const emailAuthLimiter = new Limiter(60, 15*60000);
@@ -260,6 +262,67 @@ else if(path==='/v1/push/status'){
  const consent=(await c.query("SELECT opted_in FROM notification_consent WHERE customer_id=$1 AND channel='push'",[actor])).rows[0];
  result={opted_in:consent?.opted_in===true,delivery_enabled:false};
 }
+
+else if(path==='/v1/admin/push/test'){
+ if(method!=='POST')
+  throw new ApiError(405,'Method not allowed');
+
+ if(user.role!=='admin')
+  throw new ApiError(403,'Admin required');
+
+ if(!stagingRegistrationAllowed() ||
+    process.env.GM264_PUSH_ENABLED!=='true' ||
+    process.env.GM264_PUSH_REGISTRATION_ENABLED!=='true')
+  throw new ApiError(503,'Test push disabled');
+
+ const ident=(await c.query(
+  'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+  throw new ApiError(503,'Push database unavailable');
+
+ const b=await body(req);
+ if(b.confirmTest!==true)
+  throw new ApiError(400,'Test confirmation required');
+
+ const target=uuid(process.env.GM264_PUSH_TEST_CUSTOMER_ID);
+
+ await c.query(
+  'SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
+  [target]
+ );
+
+ const devices=(await c.query(
+  `SELECT d.token FROM push_devices d
+   JOIN sessions s ON s.token_hash=d.session_hash
+    AND s.customer_id=d.customer_id
+   JOIN customers u ON u.id=d.customer_id
+   JOIN notification_consent n ON n.customer_id=d.customer_id
+    AND n.channel='push' AND n.opted_in=true
+   WHERE d.customer_id=$1
+    AND s.expires_at>now()
+    AND u.status='active' AND u.role='customer'
+   LIMIT 2`,[target]
+ )).rows;
+
+ if(devices.length!==1)
+  throw new ApiError(409,'Exactly one eligible test device required');
+
+ if(!pushTestLimiter.allow('test-push'))
+  throw new ApiError(429,'Test push rate limited');
+
+ try {
+  await sendTestPush(devices[0].token);
+  await audit('push.test.accepted',target);
+  result={status:'accepted_by_fcm',deviceDeliveryVerified:false};
+ } catch {
+  await audit('push.test.unconfirmed',target);
+  status=502;
+  result={status:'unconfirmed'};
+ }
+}
+
 else if(path==='/v1/admin/push/status'){
  if(method!=='GET')throw new ApiError(405,'Method not allowed');
  if(!stagingRegistrationAllowed())throw new ApiError(503,'Push unavailable');
