@@ -47,8 +47,42 @@ function PushStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promi
  const [status,setStatus]=useState<{eligible_devices:number;registration_enabled:boolean;delivery_enabled:boolean}|null>(null);
  const [notice,setNotice]=useState('');
  const [busy,setBusy]=useState(false);
- async function refresh(){setBusy(true);setStatus(null);setNotice('');try{const v=await api('admin/push/status');if(!Number.isSafeInteger(v?.eligible_devices)||v.eligible_devices<0||typeof v.registration_enabled!=='boolean'||v.delivery_enabled!==false)throw new Error('Unexpected status');setStatus(v);}catch{setNotice('Push status unavailable. No delivery attempted.');}finally{setBusy(false);}}
- return <div className="editor"><h3>Firebase Push Status</h3><p>Read-only staging status. Delivery is not enabled.</p><button disabled={busy} onClick={()=>void refresh()}>{busy?'Loading…':'Refresh push status'}</button>{status&&<p>Eligible devices: {status.eligible_devices} · Registration: {status.registration_enabled?'Enabled':'Disabled'} · Delivery: Disabled</p>}{notice&&<p>{notice}</p>}</div>;
+ const [confirmed,setConfirmed]=useState(false);
+
+ async function refresh(){
+  setBusy(true);setStatus(null);setNotice('');setConfirmed(false);
+  try{
+   const v=await api('admin/push/status');
+   if(!Number.isSafeInteger(v?.eligible_devices)||v.eligible_devices<0||typeof v.registration_enabled!=='boolean'||v.delivery_enabled!==false)throw new Error('Unexpected status');
+   setStatus(v);
+  }catch{setNotice('Push status unavailable.');}
+  finally{setBusy(false);}
+ }
+
+ async function sendTest(){
+  if(busy||!confirmed||!status?.registration_enabled)return;
+  setBusy(true);setConfirmed(false);setNotice('');
+  try{
+   const v=await api('admin/push/test','POST',{confirmTest:true});
+   setNotice(v?.status==='accepted_by_fcm'
+    ?'Accepted by Firebase. Phone delivery not yet verified.'
+    :'Test delivery unconfirmed.');
+  }catch{
+   setNotice('Test unavailable or unconfirmed. Check backend settings before retrying.');
+  }finally{setBusy(false);}
+ }
+
+ return <div className="editor">
+  <h3>Firebase Push Control</h3>
+  <p>Restricted staging test. No customer broadcast.</p>
+  <button disabled={busy} onClick={()=>void refresh()}>Refresh push status</button>
+  {status&&<p>Eligible devices: {status.eligible_devices} · Registration: {status.registration_enabled?'Enabled':'Disabled'} · General delivery: Disabled</p>}
+  <p>Title: GLOBAL MONEY UAE Preview</p>
+  <p>Message: Test notification</p>
+  <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Confirm restricted test notification</label>
+  <button disabled={busy||!confirmed||!status?.registration_enabled||status.eligible_devices<1} onClick={()=>void sendTest()}>{busy?'Processing...':'Send Test Notification'}</button>
+  {notice&&<p role="status">{notice}</p>}
+ </div>;
 }
 function NotificationPreview({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}){
  const templates:Record<string,string>={'Service update':'GLOBAL MONEY UAE: Preview service update. Check the app for details.','Rate update':'GLOBAL MONEY UAE: Check the latest indicative rate in your dashboard.','Request status':'GLOBAL MONEY UAE: Check your preview request status in the app.','বাংলা সাপোর্ট':'GLOBAL MONEY UAE: সহায়তার জন্য অ্যাপের Support বিভাগ দেখুন।'};
