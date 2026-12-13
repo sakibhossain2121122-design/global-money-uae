@@ -353,13 +353,83 @@ else if(path==='/v1/push/device'){
   await audit('push.consent.revoke');result={ok:true};
  }else throw new ApiError(405,'Method not allowed');
 }
-else if(path==='/v1/notifications/inbox'){
- if(method!=='GET')throw new ApiError(405,'Method not allowed');
- if(user.role!=='customer')throw new ApiError(403,'Customer required');
- if(!stagingRegistrationAllowed() || process.env.GM264_CUSTOMER_INBOX_ENABLED!=='true')throw new ApiError(503,'Inbox unavailable');
- const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
- if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Inbox database unavailable');
- result=(await c.query("SELECT id, 'GLOBAL MONEY UAE Preview' AS title, message, created_at FROM customer_announcements WHERE customer_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100",[actor])).rows;
+
+else if(
+ path==='/v1/notifications/inbox' ||
+ path==='/v1/notifications/read' ||
+ path==='/v1/admin/announcements'
+){
+ if(!stagingRegistrationAllowed() ||
+ process.env.GM264_CUSTOMER_INBOX_ENABLED!=='true')
+ throw new ApiError(503,'Inbox unavailable');
+
+ const ident=(await c.query(
+ 'SELECT current_database() AS db,current_user AS role'
+ )).rows[0];
+
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')
+ throw new ApiError(503,'Database unavailable');
+
+ if(path==='/v1/admin/announcements'){
+ if(user.role!=='admin')
+ throw new ApiError(403,'Admin required');
+
+ if(method==='POST'){
+ const b=await body(req);
+ if(b.confirm!==true ||
+ typeof b.message!=='string' ||
+ !b.message.trim() ||
+ b.message.length>500)
+ throw new ApiError(400,'Invalid announcement');
+
+ const target=b.customer_id==null?null:uuid(b.customer_id);
+
+ await c.query('SELECT pg_advisory_xact_lock(264029)');
+
+ const recent=(await c.query(
+ "SELECT 1 FROM customer_announcements WHERE created_at>now()-interval '60 seconds' LIMIT 1"
+ )).rowCount;
+
+ if(recent)throw new ApiError(429,'Please wait 60 seconds');
+
+ const inserted=await c.query(
+ "INSERT INTO customer_announcements(customer_id,message) SELECT id,$1 FROM customers WHERE status='active' AND role='customer' AND ($2::uuid IS NULL OR id=$2::uuid)",
+ [b.message.trim(),target]
+ );
+
+ await audit('announcement.create',target);
+ result={
+ inbox_created:inserted.rowCount,
+ push_sent:false,
+ deviceDeliveryVerified:false
+ };
+ status=201;
+ }else if(method==='GET'){
+ result=(await c.query(
+ 'SELECT id,customer_id,message,created_at,read_at FROM customer_announcements ORDER BY created_at DESC LIMIT 100'
+ )).rows;
+ }else throw new ApiError(405,'Method not allowed');
+
+ }else{
+ if(user.role!=='customer')
+ throw new ApiError(403,'Customer required');
+
+ if(path==='/v1/notifications/inbox'&&method==='GET'){
+ result=(await c.query(
+ "SELECT id,'GLOBAL MONEY UAE Preview' AS title,message,created_at,read_at FROM customer_announcements WHERE customer_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100",
+ [actor]
+ )).rows;
+ }else if(path==='/v1/notifications/read'&&method==='POST'){
+ const b=await body(req);
+ const updated=await c.query(
+ 'UPDATE customer_announcements SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND customer_id=$2 RETURNING id,read_at',
+ [uuid(b.id),actor]
+ );
+ if(!updated.rowCount)
+ throw new ApiError(404,'Notification not found');
+ result=updated.rows[0];
+ }else throw new ApiError(405,'Method not allowed');
+ }
 }
 else if(path.startsWith('/v1/admin/notifications/')){
  if(user.role!=='admin') throw new ApiError(403,'Admin required');
