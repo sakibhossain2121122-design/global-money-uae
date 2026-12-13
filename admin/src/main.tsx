@@ -90,13 +90,30 @@ function App() {
  {tab==='pricing'&&<form className="editor" onSubmit={e=>{e.preventDefault();void perform(async()=>{await api('admin/pricing','PUT',{rate,service:form.service??'send_money',fixed_aed:form.fixed_aed??'0',percent:form.percent??'0',enabled:form.enabled==='true'});await load();});}}><h3>Manual staging configuration</h3><label>AED → BDT rate<input value={rate} required inputMode="decimal" onChange={e=>setRate(e.target.value)}/></label><label>Service<select value={form.service??'send_money'} onChange={e=>setForm({...form,service:e.target.value})}><option value="send_money">Send Money</option><option value="add_money">Add Money</option></select></label>{['fixed_aed','percent'].map(k=><label key={k}>{k.replace('_',' ')}<input value={form[k]??'0'} inputMode="decimal" onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Publish configured staging fee</label><button disabled={busy}>Save rate & fee</button><p>Manual staging quote only. No market rate is invented. No payment executes.</p></form>}
  {['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<form className="editor" onSubmit={e=>{e.preventDefault();void perform(async()=>{
   const payload:Record<string,unknown>={...form};
+if(tab==='payment-accounts'){
+payload.sample_qr_enabled=form.sample_qr_enabled==='true';
+payload.sample_account_number=form.sample_account_number?.trim()||null;
+}
   if(tab==='payment-methods'){payload.display_order=Number(form.display_order);payload.staging_enabled=form.staging_enabled==='true';}
   else payload.enabled=form.enabled==='true';
   await api('admin/'+tab,form.id?'PATCH':'POST',payload);await load();
  });}}><h3>{form.id?'Edit selected record':tab==='payment-methods'?'Select a method below':'New staging record'}</h3>
- {(tab==='payment-methods'?['id','name','display_order']:tab==='payment-accounts'?['payment_method_id','label','test_reference']:['name','code']).map(k=><label key={k}>{k.replaceAll('_',' ')}<input required value={form[k]??''} disabled={k==='id'||(tab==='payment-methods'&&!form.id)} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
+ {(tab==='payment-methods'?['id','name','display_order']:tab==='payment-accounts'?['payment_method_id','label','test_reference','sample_account_number']:['name','code']).map(k=><label key={k}>{tab==='payment-accounts' && k==='label'
+? 'Account Holder Name (Sample)'
+: tab==='payment-accounts' && k==='sample_account_number'
+? 'Account / Mobile Number (Sample)'
+: k.replaceAll('_',' ')}<input required={k!=='sample_account_number'} value={form[k]??''} disabled={k==='id'||(tab==='payment-methods'&&!form.id)} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
  <label><input type="checkbox" checked={form[tab==='payment-methods'?'staging_enabled':'enabled']==='true'} onChange={e=>setForm({...form,[tab==='payment-methods'?'staging_enabled':'enabled']:String(e.target.checked)})}/>Enable for staging catalogue / synthetic requests</label>
- <button disabled={busy||(tab==='payment-methods'&&!form.id)}>Save staging configuration</button><p>Neutral labels only. UAE references must start TEST-. Never enter real banking credentials. These controls cannot enable real payments.</p></form>}
+ <button disabled={busy||(tab==='payment-methods'&&!form.id)}>Save staging configuration</button>
+{tab==='payment-accounts' && (
+<label>
+<input type="checkbox"
+checked={String(form.sample_qr_enabled)==='true'}
+onChange={e=>setForm({...form,sample_qr_enabled:String(e.target.checked)})}
+/>
+Enable Sample QR Code
+</label>
+)}<p>Neutral labels only. UAE references must start TEST-. Never enter real banking credentials. These controls cannot enable real payments.</p></form>}
  {tab==='registration-settings'&&rows.length>0&&
  <div className="editor">
  <h3>Staging Registration Control</h3>
@@ -132,7 +149,7 @@ function App() {
  </div>)}
  </div>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table-wrap"><table><thead><tr>{Object.keys(visibleRows[0]).map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{Object.entries(row).map(([key,value])=><td key={key}>{value===null?'—':key==='status'&&value==='successful'?'Successful (Staging)':String(value)}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined} onClick={()=>void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();})}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
+ {visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table-wrap"><table><thead><tr>{Object.keys(visibleRows[0]).map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{Object.entries(row).map(([key,value])=><td key={key}>{value===null?'—':key==='status'&&value==='successful'?'Successful (Staging)':String(value)}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined} onClick={()=>void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();})}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code','sample_account_number','sample_qr_enabled'].includes(k)).map(([k,v])=>[k,String(v??'')])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
  {requestTab&&<td className="actions">
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
    {['pending','under_review'].includes(String(row.status))&&<>

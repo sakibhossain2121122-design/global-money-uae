@@ -111,6 +111,11 @@ export async function premium15(ctx:Context):Promise<{data:unknown;status?:numbe
    if(!['add_money','send_money'].includes(String(b.service)))throw new ApiError(400,'Invalid service');
    const rate=decimal(b.rate,100000);if(Number(rate)<=0)throw new ApiError(400,'Positive rate required');
    await c.query("INSERT INTO rates(pair,value) VALUES('AED/BDT',$1) ON CONFLICT(pair) DO UPDATE SET value=$1,updated_at=now()",[rate]);
+   await c.query(
+    'UPDATE provider_rates SET rate=$1,updated_by=$2,updated_at=now()',
+    [rate,user.id]
+   );
+
    await c.query(`INSERT INTO service_fees(service,fixed_aed,percent,enabled,updated_by) VALUES($1,$2,$3,$4,$5)
     ON CONFLICT(service) DO UPDATE SET fixed_aed=$2,percent=$3,enabled=$4,updated_by=$5,updated_at=now()`,[b.service,decimal(b.fixed_aed,100000),decimal(b.percent,100),bool(b.enabled),user.id]);
    await audit('admin.staging_pricing.update',String(b.service));return {data:{ok:true,source:'admin_manual_staging'}};

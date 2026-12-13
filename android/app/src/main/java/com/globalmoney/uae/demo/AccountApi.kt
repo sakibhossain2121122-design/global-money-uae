@@ -28,7 +28,11 @@ internal class AccountApi(
 
     fun request(path: String, method: String = "GET", data: JSONObject? = null): String {
         val origin = runCatching { URL(baseUrl) }.getOrNull()
-        if (origin == null || origin.protocol != "https" || origin.host.isNullOrBlank() ||
+        if (origin == null || (origin.protocol != "https" &&
+            !(BuildConfig.DEBUG &&
+              origin.protocol == "http" &&
+              origin.host == "127.0.0.1" &&
+              origin.port == 3129)) || origin.host.isNullOrBlank() ||
             origin.userInfo != null || origin.path !in listOf("", "/") || origin.query != null || origin.ref != null) {
             throw AccountFailure.NotConfigured()
         }
@@ -40,7 +44,7 @@ internal class AccountApi(
         }
         val connection = try {
             openConnection(URL(origin.toString().trimEnd('/') + "/v1/" + path))
-        } catch (_: IOException) {
+        } catch (e: IOException) { android.util.Log.e("GMNetwork", e.javaClass.simpleName);
             throw AccountFailure.Network()
         }
         try {
@@ -58,6 +62,9 @@ internal class AccountApi(
             val status = connection.responseCode
             if (status == 401) {
                 token = null
+                if (path == "auth/login" || path == "dev/auth/login") {
+                    throw AccountFailure.Rejected(401)
+                }
                 throw AccountFailure.Session()
             }
             if (status >= 500) throw AccountFailure.Unavailable()
@@ -68,7 +75,7 @@ internal class AccountApi(
             }
         } catch (error: AccountFailure) {
             throw error
-        } catch (_: IOException) {
+        } catch (e: IOException) { android.util.Log.e("GMNetwork", e.javaClass.simpleName);
             throw AccountFailure.Network()
         } finally {
             connection.disconnect()
