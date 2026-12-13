@@ -353,6 +353,14 @@ else if(path==='/v1/push/device'){
   await audit('push.consent.revoke');result={ok:true};
  }else throw new ApiError(405,'Method not allowed');
 }
+else if(path==='/v1/notifications/inbox'){
+ if(method!=='GET')throw new ApiError(405,'Method not allowed');
+ if(user.role!=='customer')throw new ApiError(403,'Customer required');
+ if(!stagingRegistrationAllowed() || process.env.GM264_CUSTOMER_INBOX_ENABLED!=='true')throw new ApiError(503,'Inbox unavailable');
+ const ident=(await c.query('SELECT current_database() AS db,current_user AS role')).rows[0];
+ if(ident?.db!=='gm204_staging'||ident?.role!=='gm_app')throw new ApiError(503,'Inbox database unavailable');
+ result=(await c.query("SELECT id, 'GLOBAL MONEY UAE Preview' AS title, message, created_at FROM customer_announcements WHERE customer_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100",[actor])).rows;
+}
 else if(path.startsWith('/v1/admin/notifications/')){
  if(user.role!=='admin') throw new ApiError(403,'Admin required');
  if(!stagingRegistrationAllowed() || process.env.GM264_NOTIFICATION_PREVIEW_ENABLED!=='true') throw new ApiError(503,'Notification preview unavailable');
