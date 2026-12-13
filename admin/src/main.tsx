@@ -43,6 +43,58 @@ function LiveOverview({api}:{api:(path:string,method?:string,body?:unknown)=>Pro
  return <div className="editor"><h3>Live Customer Overview</h3><p>Read-only staging statistics. List-based counts cover returned records only, not database totals. Recent community activity is not live online presence.</p><button disabled={busy} onClick={()=>void refresh()}>{busy?'Loading...':'Refresh statistics'}</button><p>{updated?'Last refreshed: '+updated:''}</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>{Object.entries(data).map(([k,v])=><div key={k} style={{border:'1px solid #ddd',borderRadius:8,padding:12}}><small>{k}</small><h2>{v??'Unavailable'}</h2></div>)}</div><h3>Community capacity control</h3><label>Maximum members<input type="number" min={1} max={100000} value={capacity} onChange={e=>setCapacity(e.target.value)}/></label><button disabled={busy} onClick={()=>void saveCapacity()}>Save capacity</button><p role="status">{notice}</p><h3>Sample statistics — admin preview only</h3><p>Illustrative planning number only. Not real customers, not saved to the server, not shown to customers.</p><label>Sample customer count<input type="number" min={0} max={100000} value={sample} onChange={e=>setSample(e.target.value)}/></label><p>Sample customers: {Math.max(0,Math.min(100000,Math.floor(Number(sample)||0))).toLocaleString()}</p></div>;
 }
 
+
+function CustomerAnnouncements({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}){
+ const [message,setMessage]=useState('');
+ const [target,setTarget]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [history,setHistory]=useState<any[]>([]);
+
+ async function refresh(){
+ try{
+ const rows=await api('admin/announcements');
+ setHistory(Array.isArray(rows)?rows:[]);
+ }catch(e){
+ setNotice(e instanceof Error?e.message:'History unavailable');
+ }
+ }
+
+ async function send(){
+ if(busy||!message.trim()||message.length>500)return;
+ if(!window.confirm(target.trim()?'Send to selected customer?':'Send to ALL active customer inboxes?'))return;
+ setBusy(true);
+ try{
+ const r=await api('admin/announcements','POST',{
+ message:message.trim(),
+ customer_id:target.trim()||null,
+ confirm:true
+ });
+ setNotice('Inbox records created: '+r.inbox_created+'. Phone push not sent.');
+ setMessage('');
+ await refresh();
+ }catch(e){
+ setNotice(e instanceof Error?e.message:'Announcement failed');
+ }finally{setBusy(false);}
+ }
+
+ return <div className="editor">
+ <h2>Customer Announcements</h2>
+ <p>GLOBAL MONEY UAE Preview</p>
+ <p>In-app inbox only. Phone push is not enabled here.</p>
+ <input value={target} onChange={e=>setTarget(e.target.value)} placeholder="Customer UUID (empty = all active customers)" />
+ <textarea value={message} maxLength={500} onChange={e=>setMessage(e.target.value)} placeholder="Write announcement in Bengali or English" />
+ <p>{message.length}/500</p>
+ <button disabled={busy||!message.trim()} onClick={send}>Send to Customer Inbox</button>
+ <button disabled={busy} onClick={refresh}>Refresh History</button>
+ <p>{notice}</p>
+ {history.map(r=><div key={r.id}>
+ <p>{r.message}</p>
+ <small>{r.created_at} - {r.read_at?'Read':'Unread'}</small>
+ </div>)}
+ </div>;
+}
+
 function PushStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}){
  const [status,setStatus]=useState<{eligible_devices:number;registration_enabled:boolean;delivery_enabled:boolean}|null>(null);
  const [notice,setNotice]=useState('');
@@ -186,7 +238,7 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='notifications'?<><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<LiveOverview api={api}/>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
+ {tab==='notifications'?<><PushStatus api={api}/><CustomerAnnouncements api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<LiveOverview api={api}/>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
 <h3>Staging Registration Control</h3>
 <p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
 {typeof rows[0]?.enabled==='boolean'?<>
