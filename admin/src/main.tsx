@@ -44,7 +44,7 @@ function LiveOverview({api}:{api:(path:string,method?:string,body?:unknown)=>Pro
 }
 
 function PushStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}){
- const [status,setStatus]=useState<{eligible_devices:number;registration_enabled:boolean;delivery_enabled:boolean}|null>(null);
+ const [status,setStatus]=useState<{eligible_devices:number;registration_enabled:boolean;delivery_enabled:boolean;test_push_configured:boolean}|null>(null);
  const [notice,setNotice]=useState('');
  const [busy,setBusy]=useState(false);
  const [confirmed,setConfirmed]=useState(false);
@@ -53,14 +53,14 @@ function PushStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promi
   setBusy(true);setStatus(null);setNotice('');setConfirmed(false);
   try{
    const v=await api('admin/push/status');
-   if(!Number.isSafeInteger(v?.eligible_devices)||v.eligible_devices<0||typeof v.registration_enabled!=='boolean'||v.delivery_enabled!==false)throw new Error('Unexpected status');
+   if(!Number.isSafeInteger(v?.eligible_devices)||v.eligible_devices<0||typeof v.registration_enabled!=='boolean'||v.delivery_enabled!==false||typeof v.test_push_configured!=='boolean')throw new Error('Unexpected status');
    setStatus(v);
   }catch{setNotice('Push status unavailable.');}
   finally{setBusy(false);}
  }
 
  async function sendTest(){
-  if(busy||!confirmed||!status?.registration_enabled)return;
+  if(busy||!confirmed||!status?.registration_enabled||!status.test_push_configured||status.eligible_devices<1)return;
   setBusy(true);setConfirmed(false);setNotice('');
   try{
    const v=await api('admin/push/test','POST',{confirmTest:true});
@@ -76,11 +76,11 @@ function PushStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promi
   <h3>Firebase Push Control</h3>
   <p>Restricted staging test. No customer broadcast.</p>
   <button disabled={busy} onClick={()=>void refresh()}>Refresh push status</button>
-  {status&&<p>Eligible devices: {status.eligible_devices} · Registration: {status.registration_enabled?'Enabled':'Disabled'} · General delivery: Disabled</p>}
+  {status&&<p>Eligible devices: {status.eligible_devices} · Registration: {status.registration_enabled?'Enabled':'Disabled'} · Firebase test configuration: {status.test_push_configured?'Ready for restricted test':'Unavailable'} · General delivery: Disabled</p>}
   <p>Title: GLOBAL MONEY UAE Preview</p>
   <p>Message: Test notification</p>
   <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Confirm restricted test notification</label>
-  <button disabled={busy||!confirmed||!status?.registration_enabled||status.eligible_devices<1} onClick={()=>void sendTest()}>{busy?'Processing...':'Send Test Notification'}</button>
+  <button disabled={busy||!confirmed||!status?.registration_enabled||!status.test_push_configured||status.eligible_devices<1} onClick={()=>void sendTest()}>{busy?'Processing...':'Send Test Notification'}</button>
   {notice&&<p role="status">{notice}</p>}
  </div>;
 }
@@ -93,7 +93,7 @@ function NotificationPreview({api}:{api:(path:string,method?:string,body?:unknow
  async function refresh(){setReady(false);const cfg=await api('admin/notifications/config');if(cfg?.preview_only!==true||cfg?.delivery_enabled!==false)throw new Error('Preview configuration unavailable');const [a,b]=await Promise.all([api('admin/notifications/templates'),api('admin/notifications/history')]);if(!Array.isArray(a)||!Array.isArray(b))throw new Error('Unexpected response');setSaved(a.map(t=>({id:String(t.id),name:String(t.name),channel:String(t.channel),language:String(t.language),message:String(t.message)})));setHistory(b.map(h=>({id:String(h.id),channel:String(h.channel),status:String(h.status),created_at:String(h.created_at)})));setReady(true);}
  async function save(){const t=await api('admin/notifications/templates','POST',{channel:channels[channel],language,name:kind,message:message.trim()});await refresh();setNotice('Template saved: '+t.name);}
  async function record(id:string){await api('admin/notifications/preview','POST',{template_id:id});await refresh();setNotice('Preview history saved. No delivery attempted.');}
- return <div className="editor"><h3>SMS &amp; Notification Centre</h3><p>Admin-only preview. Templates and preview history may be stored when connected. No messages are delivered. Do not enter real customer numbers or personal data.</p><label>Channel<select value={channel} onChange={e=>{setChannel(e.target.value);setNotice('');}}><option>SMS</option><option>Push notification</option><option>In-app notification</option></select></label><label>Template<select value={kind} onChange={e=>{setKind(e.target.value);setMessage(templates[e.target.value]);setLanguage(e.target.value==='বাংলা সাপোর্ট'?'bn':'en');setNotice('');}}>{Object.keys(templates).map(k=><option key={k}>{k}</option>)}</select></label><label>Message<textarea rows={5} style={{width:'100%',boxSizing:'border-box',minHeight:110,resize:'vertical'}} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setNotice('');}}/></label><p>{message.length}/500 characters</p><button disabled={!message.trim()} onClick={()=>setNotice('Local '+channel+' preview generated. No delivery attempted.')}>Preview notification</button><p role="status">{notice}</p>{notice&&<div style={{whiteSpace:'pre-wrap',border:'1px solid #ddd',padding:12}}>{message}</div>}<h3>Database templates</h3><button disabled={busy} onClick={()=>void run(refresh)}>Connect / Refresh records</button><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="en">English</option><option value="bn">বাংলা</option></select></label><button disabled={busy||!ready||!message.trim()} onClick={()=>void run(save)}>Save template</button>{saved.map(t=><div key={t.id}><strong>{t.name}</strong> — {t.channel} / {t.language}<p>{t.message}</p><button disabled={busy||!ready} onClick={()=>void run(()=>record(t.id))}>Record preview</button></div>)}<h3>Delivery controls</h3><p>SMS gateway: Not connected</p><p>Sender ID: Not verified</p><p>Customer consent / opt-out: Not configured</p><p>Push delivery: Not configured</p><button disabled>Send notification — unavailable</button><h3>Preview history (not delivery history)</h3>{history.map(h=><p key={h.id}>{h.channel} — {h.status} — {new Date(h.created_at).toLocaleString()}</p>)}<p>No delivery attempted by this preview.</p></div>;
+ return <div className="editor"><h3>SMS &amp; Notification Centre</h3><p>Admin-only preview. Templates and preview history may be stored when connected. No messages are delivered. Do not enter real customer numbers or personal data.</p><label>Channel<select value={channel} onChange={e=>{setChannel(e.target.value);setNotice('');}}><option>SMS</option><option>Push notification</option><option>In-app notification</option></select></label><label>Template<select value={kind} onChange={e=>{setKind(e.target.value);setMessage(templates[e.target.value]);setLanguage(e.target.value==='বাংলা সাপোর্ট'?'bn':'en');setNotice('');}}>{Object.keys(templates).map(k=><option key={k}>{k}</option>)}</select></label><label>Message<textarea rows={5} style={{width:'100%',boxSizing:'border-box',minHeight:110,resize:'vertical'}} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setNotice('');}}/></label><p>{message.length}/500 characters</p><button disabled={!message.trim()} onClick={()=>setNotice('Local '+channel+' preview generated. No delivery attempted.')}>Preview notification</button><p role="status">{notice}</p>{notice&&<div style={{whiteSpace:'pre-wrap',border:'1px solid #ddd',padding:12}}>{message}</div>}<h3>Database templates</h3><button disabled={busy} onClick={()=>void run(refresh)}>Connect / Refresh records</button><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="en">English</option><option value="bn">বাংলা</option></select></label><button disabled={busy||!ready||!message.trim()} onClick={()=>void run(save)}>Save template</button>{saved.map(t=><div key={t.id}><strong>{t.name}</strong> — {t.channel} / {t.language}<p>{t.message}</p><button disabled={busy||!ready} onClick={()=>void run(()=>record(t.id))}>Record preview</button></div>)}<h3>Delivery controls</h3><p>SMS gateway: Not connected</p><p>Sender ID: Not verified</p><p>Customer consent / opt-out: Not configured</p><p>General push delivery: Disabled. See Firebase Push Control above for restricted test readiness.</p><button disabled>Send notification — unavailable</button><h3>Preview history (not delivery history)</h3>{history.map(h=><p key={h.id}>{h.channel} — {h.status} — {new Date(h.created_at).toLocaleString()}</p>)}<p>No delivery attempted by this preview.</p></div>;
 }
 
 function App() {
