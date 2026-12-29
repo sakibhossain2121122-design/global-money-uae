@@ -11,3 +11,14 @@ export function testDepositReviewAllowed(
    typeof row.receipt_fixture_key === 'string' &&
    /^synthetic:[a-z0-9_-]+$/.test(row.receipt_fixture_key);
 }
+
+/** The send request must be a synthetic fixture belonging to the same dedicated test account. */
+export function testSendReviewAllowed(
+ stagingGate:boolean, configuredCustomer:string|undefined,
+ row:{customer_id?:unknown,customer_note?:unknown,idempotency_key?:unknown}
+):boolean{
+ return row.customer_note==='Synthetic request only' &&
+   testDepositReviewAllowed(stagingGate,configuredCustomer,{
+     customer_id:row.customer_id,fixture_only:true,receipt_fixture_key:row.idempotency_key
+   });
+}
