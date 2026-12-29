@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 
 type Row=Record<string,any>;
 type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
@@ -46,6 +46,8 @@ export default function SupportControl(
   }
  }
 
+ useEffect(()=>{void run(()=>load('settings'));},[]);
+
  async function openChat(id:string){
   setChat(id);
   setMessages([]);
@@ -63,6 +65,19 @@ export default function SupportControl(
   'group_enabled'
  ];
 
+ const channels=[{flag:'whatsapp_enabled',key:'whatsapp_number',label:'WhatsApp number',hint:'International format, for example +880…',pattern:/^\+[1-9][0-9]{6,14}$/},{flag:'hotline_enabled',key:'hotline_number',label:'Hotline number',hint:'International format, for example +971…',pattern:/^\+[1-9][0-9]{6,14}$/},{flag:'group_enabled',key:'group_url',label:'WhatsApp group link',hint:'https://chat.whatsapp.com/…',pattern:/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{10,100}$/}];
+ function settingsError(){
+  if(!cfg)return 'Load Support Settings first.';
+  for(const channel of channels){
+   const value=String(cfg[channel.key]??'').trim();
+   if(cfg[channel.flag]===true&&!value)return channel.label+' is required. Enter a valid value or turn off the channel.';
+   if(value&&!channel.pattern.test(value))return channel.label+' has an invalid format. Correct or clear it.';
+  }
+  const welcome=String(cfg.welcome_message??'').trim();
+  if(!welcome||welcome.length>500)return 'Welcome message must contain 1–500 characters.';
+  return '';
+ }
+ const validation=section==='settings'&&cfg?settingsError():'';
  return <div className="editor">
  <h3>Support & Chat Control Centre</h3>
  <p>Authorized staging support only.
@@ -89,25 +104,18 @@ export default function SupportControl(
  {key.replaceAll('_',' ')}
  </label>)}
 
- {['whatsapp_number','hotline_number',
- 'group_url','welcome_message'].map(key=>
- <label key={key}>{key.replaceAll('_',' ')}
- <input value={cfg[key]??''} disabled={busy}
- onChange={e=>setCfg({
- ...cfg,[key]:e.target.value
- })}/>
- </label>)}
-
- <button disabled={busy}
+ {channels.map(channel=><label key={channel.key}>{channel.label}{cfg[channel.flag]===true?' (required)':' (optional)'}
+ <input value={cfg[channel.key]??''} disabled={busy} inputMode={channel.key==='group_url'?'url':'tel'} placeholder={channel.hint} aria-invalid={cfg[channel.flag]===true&&!String(cfg[channel.key]??'').trim()} onChange={e=>setCfg({...cfg,[channel.key]:e.target.value})}/>
+ <small>{channel.hint}. Turn off the channel if you do not have an authorized contact.</small></label>)}
+ <label>Welcome message<input maxLength={500} value={cfg.welcome_message??''} disabled={busy} onChange={e=>setCfg({...cfg,welcome_message:e.target.value})}/></label>
+ {validation&&<p className="error" role="alert">{validation}</p>}
+ <button disabled={busy||!!validation}
  onClick={()=>void run(async()=>{
- const keys=[...flags,'whatsapp_number',
- 'hotline_number','group_url','welcome_message'];
- const payload=Object.fromEntries(
- keys.map(k=>[k,cfg[k]===''?null:cfg[k]])
- );
- setCfg(await api(
- 'admin/support/config','PATCH',payload
- ));
+ const problem=settingsError();if(problem){setNotice(problem);return;}
+ const payload:Row=Object.fromEntries(flags.map(k=>[k,cfg[k]===true]));
+ for(const channel of channels)payload[channel.key]=String(cfg[channel.key]??'').trim()||null;
+ payload.welcome_message=String(cfg.welcome_message??'').trim();
+ setCfg(await api('admin/support/config','PATCH',payload));
  setNotice('Support settings saved');
  })}>Save Support Settings</button>
  </>}
