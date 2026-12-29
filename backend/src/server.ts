@@ -28,6 +28,7 @@ import {
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
+import {readAdminRecords,normalizeRecordQuery,recordScope} from './admin-record-search.ts';
 import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
@@ -129,7 +130,7 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/test-deposit-review','/v1/admin/test-send-review','/v1/admin/test-deposit-reference','/v1/admin/test-send-reference','/v1/admin/test-sandbox','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/test-deposit-review','/v1/admin/test-send-review','/v1/admin/test-deposit-reference','/v1/admin/test-send-reference','/v1/admin/test-sandbox','/v1/admin/record-search','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
    const gm240=gm240Paths.includes(path) && await gm240Gate(c);
    if(gm240 && !path.startsWith('/v1/admin/')){
      if(user.role!=='customer')throw new ApiError(403,'Customer required');
@@ -549,7 +550,12 @@ else if(method==='POST' && path==='/v1/admin/users') {
  status=201;
 }
 
-else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELECT id,email,name,uae_mobile,customer_care_name,status,role FROM customers ORDER BY created_at DESC LIMIT 100')).rows;
+else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecords(c,'users','',false,undefined);
+   else if(method==='POST' && path==='/v1/admin/record-search'){
+    const b=await body(req);const q=normalizeRecordQuery(b.query);
+    if(!recordScope(b.scope)||q===null)throw new ApiError(400,'Invalid customer/request search');
+    result=await readAdminRecords(c,b.scope,q,gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID);
+   }
    else if(method==='GET' && path==='/v1/admin/support') result=(await c.query('SELECT id,customer_id,subject,message,status FROM support_tickets ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/transactions') result=(await c.query('SELECT id,customer_id,status,created_at FROM transactions ORDER BY created_at DESC LIMIT 100')).rows;
    else if(method==='GET' && path==='/v1/admin/rates') result=(await c.query('SELECT pair,value,updated_at FROM rates')).rows;
@@ -738,18 +744,8 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   };
 
 } else if (method === 'GET' && path === '/v1/admin/deposit-requests') {
-  if (user.role !== 'admin')
-    throw new ApiError(403,'Admin access required');
-
-  result=(await c.query(
-    `SELECT id,customer_id,payment_method_id,
-       receipt_fixture_key,
-       amount_aed,status,fixture_only,
-     created_at,updated_at,transaction_reference,reference_updated_at
-     FROM deposit_requests
-     WHERE fixture_only=true
-     ORDER BY created_at DESC LIMIT 100`
-  )).rows.map(row=>({...row,test_review_allowed:testDepositReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,row)}));
+  if(user.role!=='admin')throw new ApiError(403,'Admin access required');
+  result=await readAdminRecords(c,'deposit-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID);
 
 } else if (method === 'PATCH' && ['/v1/admin/deposit-requests','/v1/admin/test-deposit-review'].includes(path)) {
   const restrictedTestReview=path === '/v1/admin/test-deposit-review';
@@ -951,18 +947,8 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
 
 
 } else if (method === 'GET' && path === '/v1/admin/send-money-requests') {
-  if (user.role !== 'admin')
-    throw new ApiError(403,'Admin access required');
-
-  result=(await c.query(
-    `SELECT id,customer_id,beneficiary_id,
-      amount_aed,status,created_at,updated_at,transaction_reference,reference_updated_at,provider_snapshot,rate_snapshot,fee_aed_snapshot,receiver_bdt,receiver_name_snapshot,receiver_account_snapshot,receiver_bank_snapshot,customer_note,idempotency_key
-     FROM service_requests
-     WHERE request_type='send_money'
-       AND customer_note='Synthetic request only'
-       AND idempotency_key LIKE 'synthetic:%'
-     ORDER BY created_at DESC LIMIT 100`
-  )).rows.map(({customer_note,idempotency_key,...row})=>({...row,fixture_only:true,test_review_allowed:testSendReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,{customer_id:row.customer_id,customer_note,idempotency_key})}));
+  if(user.role!=='admin')throw new ApiError(403,'Admin access required');
+  result=await readAdminRecords(c,'send-money-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID);
 
 } else if (method === 'PATCH' && ['/v1/admin/send-money-requests','/v1/admin/test-send-review'].includes(path)) {
   const restrictedTestReview=path === '/v1/admin/test-send-review';
