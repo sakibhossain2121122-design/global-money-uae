@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {AdminTestSandbox} from '../src/admin-test-sandbox.ts';
+test('isolated test account: add, send, reject, edit and insufficient balance',()=>{
+ const box=new AdminTestSandbox(),owner='admin-A';
+ assert.equal(box.run(owner).account,null);
+ const id=box.run(owner,{action:'create_account'}).account!.id;
+ const create=(kind:string,amount:string)=>box.run(owner,{action:'create_request',accountId:id,kind,amount}).account!.requests[0].id;
+ const review=(requestId:string,decision:string,reference?:string)=>box.run(owner,{action:'review',accountId:id,requestId,expectedStatus:'pending',decision,...(reference?{reference}:{})});
+ const add=create('add','10.00');
+ assert.equal(review(add,'successful','TEST-ADD-001').account!.balanceMinor,1000);
+ assert.throws(()=>review(add,'successful','TEST-ADD-002'),/Pending/);
+ const send=create('send','3.25');
+ assert.equal(review(send,'successful','TEST-SEND-001').account!.balanceMinor,675);
+ const rejected=create('add','10');
+ assert.equal(review(rejected,'rejected').account!.balanceMinor,675);
+ const tooMuch=create('send','7');
+ assert.throws(()=>review(tooMuch,'successful','TEST-TOO-MUCH'),/Insufficient/);
+ const edited=box.run(owner,{action:'edit_reference',accountId:id,requestId:add,expectedReference:'TEST-ADD-001',reference:'TEST-ADD-EDIT'});
+ assert.equal(edited.account!.balanceMinor,675);
+ assert.equal(edited.account!.requests.find(r=>r.id===add)!.reference,'TEST-ADD-EDIT');
+ assert.equal(edited.postingEnabled,false);assert.equal(edited.payoutEnabled,false);
+ assert.throws(()=>box.run(owner,{action:'create_request',accountId:id,kind:'add',amount:'10',mobile:'test'}),/Unexpected/);
+ assert.equal(box.run('admin-B').account,null);
+ const other=box.run('admin-B',{action:'create_account'}).account!.id;
+ assert.throws(()=>box.run('admin-B',{action:'review',accountId:other,requestId:add,expectedStatus:'pending',decision:'rejected'}),/not found/);
+});
+test('no duplicate reference, no non-TEST reference, or stale edit',()=>{
+ const box=new AdminTestSandbox(),owner='admin',id=box.run(owner,{action:'create_account'}).account!.id;
+ const request=()=>box.run(owner,{action:'create_request',accountId:id,kind:'add',amount:'1'}).account!.requests[0].id;
+ const review=(requestId:string,ref:string)=>box.run(owner,{action:'review',accountId:id,requestId,decision:'successful',expectedStatus:'pending',reference:ref});
+ const first=request();assert.throws(()=>review(first,'NOT-TEST'),/TEST-/);
+ review(first,'TEST-ONE');
+ const second=request();assert.throws(()=>review(second,'TEST-ONE'),/Duplicate/);
+ assert.throws(()=>box.run(owner,{action:'edit_reference',accountId:id,requestId:first,expectedReference:'TEST-STALE',reference:'TEST-TWO'}),/current/);
+ assert.equal(box.run(owner).account!.balanceMinor,100);
+});
