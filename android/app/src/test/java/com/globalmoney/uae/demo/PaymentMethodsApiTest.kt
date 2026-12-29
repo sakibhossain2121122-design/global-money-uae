@@ -35,7 +35,13 @@ class PaymentMethodsApiTest {
             val connection = Connection(status, "not an array")
             val api = AccountApi("https://api.example") { connection }
             api.token = "test-session"
-            try { api.paymentMethods(); fail() } catch (_: IllegalStateException) { }
+            try { api.paymentMethods(); fail() } catch (failure: AccountFailure) {
+                when (status) {
+                    401 -> assertTrue(failure is AccountFailure.Session)
+                    500, 503 -> assertTrue(failure is AccountFailure.Unavailable)
+                    else -> assertEquals(status, (failure as AccountFailure.Rejected).status)
+                }
+            }
             assertEquals(if (status == 401) null else "test-session", api.token)
             assertTrue(connection.disconnected)
         }

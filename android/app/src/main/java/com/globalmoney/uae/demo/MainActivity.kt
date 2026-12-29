@@ -237,6 +237,7 @@ result.mapCatching { done(it) }.onFailure { error ->
                                 for(i in 0 until rows.length()) Text(rows.getJSONObject(i).optString("id") + " • " + t("Under review / unavailable", "পর্যালোচনাধীন / অনুপলব্ধ"))
                             }
                             "Support" -> {
+                                Premier(api, busy, ::call, bn)
                                 Text(t("Contact support", "সহায়তা নিন"), style = MaterialTheme.typography.titleLarge)
                                 Text(t("Do not include passwords, account numbers or identity documents.", "পাসওয়ার্ড, অ্যাকাউন্ট নম্বর বা পরিচয়পত্র দেবেন না।"))
                                 Field(subject, { subject=it }, t("Subject", "বিষয়"))
