@@ -118,8 +118,8 @@ function App() {
    reference?:string
  ) {
    await perform(async()=>{
-     if(tab!=='deposit-requests' || row.fixture_only!==true || row.test_review_allowed!==true) throw new Error('Restricted test review unavailable');
-     await api('admin/test-deposit-review','PATCH',{
+     if(!requestTab || row.fixture_only!==true || row.test_review_allowed!==true) throw new Error('Restricted test review unavailable');
+     await api(tab==='deposit-requests'?'admin/test-deposit-review':'admin/test-send-review','PATCH',{
        id:row.id,
        status,expectedStatus:row.status,
        ...(reference?{transactionReference:reference}:{})
@@ -130,12 +130,14 @@ function App() {
 
  async function editReference(row:Row,reference:string) {
    await perform(async()=>{
+     if(!requestTab || row.fixture_only!==true || row.test_review_allowed!==true || row.status!=='successful') throw new Error('Restricted test reference unavailable');
      const endpoint=tab==='deposit-requests'
-       ? 'admin/deposit-reference'
-       : 'admin/send-money-reference';
+       ? 'admin/test-deposit-reference'
+       : 'admin/test-send-reference';
 
      await api(endpoint,'PATCH',{
        id:row.id,
+       expectedReference:row.transaction_reference??null,
        transactionReference:reference
      });
      await load();
@@ -254,10 +256,10 @@ await load();
 </div>:tab==='balances'?<p>Wallet posting and balance adjustments are disabled. Existing ledger records are preserved. No balance is fabricated.</p>:tab==='logos'?<p>Logo uploads are unavailable in the current pilot. Existing catalog records are preserved. Do not upload personal documents or unapproved brand assets.</p>:visibleRows.length===0?<p className="empty">No records returned by the API.</p>:<div className="table table-wrap"><table><thead><tr>{columns.map(key=><th key={key}>{key.replaceAll('_',' ')}</th>)}{(['users','support','payment-methods','payment-accounts','payout-banks'].includes(tab)||requestTab)&&<th className="actions">Controls</th>}</tr></thead><tbody>{visibleRows.map((row,index)=><tr key={String(row.id??index)}>{columns.map(key=><td key={key}>{row[key]==null?'—':key==='status'&&row[key]==='successful'?'Successful (Staging)':String(row[key])}</td>)}{tab==='users'&&<td><button className="small" disabled={busy||row.id===undefined||row.role!=='customer'} onClick={()=>{if(window.confirm('Change this customer status? Account and history will be preserved.'))void perform(async()=>{await api('admin/users','PATCH',{id:row.id,status:row.status==='suspended'?'active':'suspended'});await load();});}}>{row.status==='suspended'?'Reactivate':'Suspend'}</button></td>}{['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<td><button disabled={busy} onClick={()=>setForm(Object.fromEntries(Object.entries(row).filter(([k])=>['id','name','display_order','staging_enabled','payment_method_id','label','test_reference','enabled','code'].includes(k)).map(([k,v])=>[k,String(v)])))}>Edit</button></td>}{tab==='support'&&<td><button disabled={busy} onClick={()=>{const message=window.prompt('Reply to this customer. Do not include credentials.');if(message)void perform(async()=>{await api('admin/support/'+row.id+'/replies','POST',{message});await load();});}}>Reply</button><select aria-label="Ticket status" value={String(row.status??'open')} disabled={busy} onChange={e=>void perform(async()=>{await api('admin/support','PATCH',{id:row.id,status:e.target.value});await load();})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="closed">Closed</option></select></td>}
  {requestTab&&<td className="actions">
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-   {tab==='deposit-requests'&&row.fixture_only===true&&row.test_review_allowed===true&&['pending','under_review'].includes(String(row.status))?<><span>Designated test account only · no real payment</span>
+   {row.fixture_only===true&&row.test_review_allowed===true&&['pending','under_review'].includes(String(row.status))?<><span>Designated test account only · no real payment</span>
      <button disabled={busy} onClick={()=>{if(window.confirm('Approve this synthetic test request? No real money will move.'))askReference(row);}}>Approve (TEST)</button>
      <button disabled={busy} onClick={()=>{if(window.confirm('Reject this synthetic test request?'))void reviewRequest(row,'rejected');}}>Reject (TEST)</button>
-   </>:<span>Review actions unavailable in private pilot.</span>}
+   </>:row.fixture_only===true&&row.test_review_allowed===true&&row.status==='successful'?<><span>Designated test reference only</span><button disabled={busy} onClick={()=>askReference(row,true)}>Edit Reference (TEST)</button></>:<span>Review actions unavailable in private pilot.</span>}
    </div>
  </td>}</tr>)}</tbody></table></div>}
  <p className="footnote">Up to 100 recent records per API response. Transaction records are read-only. No real money movement.</p></section></>}
