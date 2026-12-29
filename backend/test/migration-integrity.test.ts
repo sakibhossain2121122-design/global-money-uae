@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import {readSupportTeam} from '../src/support-team.ts';
 
 const adminUrl = process.env.TEST_ADMIN_DATABASE_URL;
 if (!adminUrl || !['127.0.0.1','localhost'].includes(new URL(adminUrl).hostname))
@@ -70,6 +71,38 @@ try {
       await app.query("INSERT INTO customers(email,password_hash,name) VALUES('app@example.invalid','hash','App')");
       await app.query("UPDATE customers SET name='Updated' WHERE email='app@example.invalid'");
       await app.query("INSERT INTO audit_logs(action) VALUES('test.append')");
+      const first=(await app.query("SELECT id FROM customers WHERE email='app@example.invalid'")).rows[0].id;
+      const second=(await app.query("INSERT INTO customers(email,password_hash,name) VALUES('other@example.invalid','hash','Other') RETURNING id")).rows[0].id;
+      const invite='https://chat.whatsapp.com/FixtureGroupA123456789';
+      await app.query("INSERT INTO customer_private_support_group(customer_id,invite_url,welcome_message,active) VALUES($1,$2,'Private welcome',true)",[first,invite]);
+      await assert.rejects(() => app.query("INSERT INTO customer_private_support_group(customer_id,invite_url,active) VALUES($1,$2,true)",[second,invite]), /duplicate key/);
+      const connection=await app.connect();
+      try{
+        const customer={id:first,role:'customer'};
+        const other={id:second,role:'customer'};
+        const administrator={id:first,role:'admin'};
+        assert.deepEqual(await readSupportTeam(connection,customer,null),{officers:[],group_url:null,welcome_message:''});
+        for(const [i,role] of ['administrator','relationship_manager','accounts_officer'].entries()){
+          await connection.query("INSERT INTO customer_support_team(customer_id,officer_role,officer_name,whatsapp_number,active) VALUES($1,$2,'Sample officer',$3,true)",[first,role,'+1000000000'+i]);
+        }
+        const mine=await readSupportTeam(connection,customer,null);
+        assert.equal('group_url' in mine && mine.group_url,invite);
+        assert.equal(mine.officers.length,3);
+        assert.equal(mine.officers.some(o=>Object.hasOwn(o,'whatsapp_number')),false);
+        assert.deepEqual(await readSupportTeam(connection,other,null),{officers:[],group_url:null,welcome_message:''});
+        await assert.rejects(() => readSupportTeam(connection,other,first),/Customer access required/);
+        const setup=await readSupportTeam(connection,administrator,first);
+        assert.equal('group' in setup && setup.group?.invite_url,invite);
+        assert.equal(setup.officers.length,3);
+        await assert.rejects(() => readSupportTeam(connection,administrator,null),/Invalid input/);
+        await assert.rejects(() => connection.query("UPDATE customer_support_team SET whatsapp_number='+10000000000' WHERE customer_id=$1 AND officer_role='accounts_officer'",[first]),/duplicate key/);
+        await connection.query("UPDATE customer_support_team SET active=false WHERE customer_id=$1 AND officer_role='accounts_officer'",[first]);
+        const hidden=await readSupportTeam(connection,customer,null);
+        assert.equal('group_url' in hidden && hidden.group_url,null);
+        assert.equal('welcome_message' in hidden && hidden.welcome_message,'');
+        await assert.rejects(() => connection.query('DELETE FROM customer_private_support_group WHERE customer_id=$1',[first]),/permission denied/);
+      }finally{connection.release();}
+
       for (const sql of [
         "UPDATE customers SET role='admin'", 'DELETE FROM audit_logs', "UPDATE audit_logs SET action='tampered'", 'TRUNCATE audit_logs',
         'DELETE FROM service_request_events', 'TRUNCATE service_request_events',

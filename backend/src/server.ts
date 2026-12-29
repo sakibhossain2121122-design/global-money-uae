@@ -26,6 +26,7 @@ import {
 } from './support-chat/settings.ts';
 
 import {gatewayReadiness} from './gateway-readiness.ts';
+import {readSupportTeam} from './support-team.ts';
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
@@ -184,28 +185,7 @@ const server = createServer(async (req,res) => {
        if(method!=='GET')
          throw new ApiError(405,'Method not allowed');
 
-       const officers=(await c.query(
-         `SELECT officer_role,officer_name,photo_url
-          FROM customer_support_team
-          WHERE customer_id=$1 AND active=true
-          ORDER BY officer_role`,
-         [actor]
-       )).rows;
-
-       const group=(await c.query(
-         `SELECT invite_url,welcome_message
-          FROM customer_private_support_group
-          WHERE customer_id=$1 AND active=true`,
-         [actor]
-       )).rows[0];
-
-       result={
-         officers,
-         group_url:officers.length===3
-           ?group?.invite_url??null:null,
-         welcome_message:group?.welcome_message??''
-       };
-
+       result=await readSupportTeam(c,user,new URL(req.url??'/', 'http://localhost').searchParams.get('customer_id'));
      }else{
 
        if(user.role!=='admin')
@@ -213,14 +193,7 @@ const server = createServer(async (req,res) => {
 
        if(method==='GET'){
 
-         result=(await c.query(
-           `SELECT customer_id,officer_role,
-            officer_name,whatsapp_number,
-            photo_url,active,updated_at
-            FROM customer_support_team
-            ORDER BY updated_at DESC LIMIT 300`
-         )).rows;
-
+         result=await readSupportTeam(c,user,new URL(req.url??'/', 'http://localhost').searchParams.get('customer_id'));
        }else if(method==='PATCH'){
 
          const b=await body(req);
@@ -253,6 +226,7 @@ const server = createServer(async (req,res) => {
 
            if(phone && !/^\+[1-9][0-9]{7,14}$/.test(phone))
              throw new ApiError(400,'Invalid international number');
+           if(b.active && !phone)throw new ApiError(400,'Active officer requires a WhatsApp number');
 
            await c.query(
              `INSERT INTO customer_support_team
