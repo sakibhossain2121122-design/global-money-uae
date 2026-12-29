@@ -18,6 +18,21 @@ const labels: Record<string,string> = {
  'send-money-requests':'Send Money',sandbox:'Test Lab'
 };
 type Tab = typeof tabs[number];
+function GatewayStatus({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}){
+ const [status,setStatus]=useState<{checks:{id:string;label:string;status:string}[]}|null>(null);
+ const [busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ async function refresh(){
+  setBusy(true);setStatus(null);setNotice('');
+  try{
+   const v=await api('admin/gateway-readiness');
+   if(v?.mode!=='staging'||v.gatewayConnected!==false||v.realPaymentsEnabled!==false||v.walletPostingEnabled!==false||v.payoutsEnabled!==false||!Array.isArray(v.checks)||!v.checks.every((r:any)=>typeof r.id==='string'&&typeof r.label==='string'&&['missing','blocked'].includes(r.status)))throw Error('Readiness response unavailable');
+   setStatus(v);
+  }catch{setNotice('Gateway readiness unavailable. Real payments remain disabled; update the paired backend if needed.');}
+  finally{setBusy(false);}
+ }
+ React.useEffect(()=>{void refresh();},[]);
+ return <section className="request-card"><div className="section-head"><h3>Payment gateway readiness</h3><button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>{busy?'Checking…':'Refresh'}</button></div><p>Existing staging server · real money posting and payout disabled.</p>{notice&&<p role="alert">{notice}</p>}{status&&<><p className="request-note">No provider connected. A customer request or manually entered reference is not proof of payment.</p><dl className="request-meta">{status.checks.map(row=><React.Fragment key={row.id}><dt>{row.label}</dt><dd><span className="request-status pending">{row.status==='missing'?'Not connected / implemented':'Blocked'}</span></dd></React.Fragment>)}</dl></>}</section>;
+}
 function LiveOverview({api}:{api:(path:string,method?:string,body?:unknown)=>Promise<any>}) {
  const [capacity,setCapacity]=useState('10000');
  const [sample,setSample]=useState('0');
@@ -196,7 +211,7 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='notifications'?<><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<LiveOverview api={api}/>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
+ {tab==='notifications'?<><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<><GatewayStatus api={api}/><LiveOverview api={api}/></>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='registration'?<div className="editor">
 <h3>Staging Registration Control</h3>
 <p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
 {typeof rows[0]?.enabled==='boolean'?<>
