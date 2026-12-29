@@ -26,6 +26,7 @@ import {
 } from './support-chat/settings.ts';
 
 import {gatewayReadiness} from './gateway-readiness.ts';
+import {readSupportTeam} from './support-team.ts';
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
@@ -158,6 +159,134 @@ const server = createServer(async (req,res) => {
    else if(['/v1/admin/registration-settings','/v1/admin/registration-applications'].includes(path)){const r=await registration204({c,path,method,user,body:()=>body(req),audit});result=r.data;status=r.status;}
    else if(premium){result=premium.data;status=premium.status??200;}
    else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
+
+   else if([
+     '/v1/support/team',
+     '/v1/admin/support/team'
+   ].includes(path)) {
+
+     if(!stagingRegistrationAllowed() ||
+        process.env.GM265_SUPPORT_TEAM_ENABLED!=='true')
+       throw new ApiError(503,'Support team unavailable');
+
+     const ident=(await c.query(
+       'SELECT current_database() AS db,current_user AS role'
+     )).rows[0];
+
+     if(ident?.db!=='gm204_staging' ||
+        ident?.role!=='gm_app')
+       throw new ApiError(503,'Support database unavailable');
+
+     if(path==='/v1/support/team') {
+
+       if(user.role!=='customer')
+         throw new ApiError(403,'Customer required');
+
+       if(method!=='GET')
+         throw new ApiError(405,'Method not allowed');
+
+       result=await readSupportTeam(c,user,new URL(req.url??'/', 'http://localhost').searchParams.get('customer_id'));
+     }else{
+
+       if(user.role!=='admin')
+         throw new ApiError(403,'Admin required');
+
+       if(method==='GET'){
+
+         result=await readSupportTeam(c,user,new URL(req.url??'/', 'http://localhost').searchParams.get('customer_id'));
+       }else if(method==='PATCH'){
+
+         const b=await body(req);
+         const id=uuid(b.customer_id);
+
+         const customer=(await c.query(
+           "SELECT id FROM customers WHERE id=$1 AND role='customer'",
+           [id]
+         )).rows[0];
+
+         if(!customer)
+           throw new ApiError(404,'Customer not found');
+
+         if(typeof b.active!=='boolean')
+           throw new ApiError(400,'Active status required');
+
+         if(b.kind==='officer'){
+
+           if(![
+             'administrator',
+             'relationship_manager',
+             'accounts_officer'
+           ].includes(String(b.officer_role)))
+             throw new ApiError(400,'Invalid officer role');
+
+           const officerName=text(b.officer_name,1,100);
+
+           const phone=b.whatsapp_number
+             ?text(b.whatsapp_number,8,16):null;
+
+           if(phone && !/^\+[1-9][0-9]{7,14}$/.test(phone))
+             throw new ApiError(400,'Invalid international number');
+           if(b.active && !phone)throw new ApiError(400,'Active officer requires a WhatsApp number');
+
+           await c.query(
+             `INSERT INTO customer_support_team
+              (customer_id,officer_role,officer_name,
+               whatsapp_number,active)
+              VALUES($1,$2,$3,$4,$5)
+              ON CONFLICT(customer_id,officer_role)
+              DO UPDATE SET
+                officer_name=EXCLUDED.officer_name,
+                whatsapp_number=EXCLUDED.whatsapp_number,
+                active=EXCLUDED.active,
+                updated_at=now()`,
+             [id,b.officer_role,officerName,phone,b.active]
+           );
+
+           await audit('support.team.update',id);
+
+         }else if(b.kind==='group'){
+
+           const url=b.invite_url
+             ?text(b.invite_url,20,200):null;
+
+           if(url && !/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]{10,100}$/.test(url))
+             throw new ApiError(400,'Invalid WhatsApp invite');
+
+           if(b.active && !url)
+             throw new ApiError(400,'Invite link required');
+
+           const welcome=typeof b.welcome_message==='string'
+             ?b.welcome_message.trim():'';
+
+           if(welcome.length>1000)
+             throw new ApiError(400,'Welcome message too long');
+
+           await c.query(
+             `INSERT INTO customer_private_support_group
+              (customer_id,invite_url,welcome_message,active)
+              VALUES($1,$2,$3,$4)
+              ON CONFLICT(customer_id)
+              DO UPDATE SET
+                invite_url=EXCLUDED.invite_url,
+                welcome_message=EXCLUDED.welcome_message,
+                active=EXCLUDED.active,
+                updated_at=now()`,
+             [id,url,welcome,b.active]
+           );
+
+           await audit('support.group.update',id);
+
+         }else{
+           throw new ApiError(400,'Invalid assignment type');
+         }
+
+         result={ok:true};
+
+       }else{
+         throw new ApiError(405,'Method not allowed');
+       }
+     }
+   }
    else if(method==='GET' && path==='/v1/me') {
      result=(await c.query(
        `SELECT c.id,c.name,c.email,c.uae_mobile,
