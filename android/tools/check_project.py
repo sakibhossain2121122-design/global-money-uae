@@ -38,7 +38,7 @@ for kotlin in (root / 'app/src/main/java').rglob('*.kt'):
     for key in re.findall(r'R\.string\.(\w+)', kotlin.read_text()):
         assert key in en, f'Missing string: {key}'
 manifest = ET.parse(root / 'app/src/main/AndroidManifest.xml').getroot()
-assert [p.attrib['{http://schemas.android.com/apk/res/android}name'] for p in manifest.findall('uses-permission')] == ['android.permission.INTERNET']
+assert [p.attrib['{http://schemas.android.com/apk/res/android}name'] for p in manifest.findall('uses-permission')] == ['android.permission.INTERNET','android.permission.POST_NOTIFICATIONS']
 ns = '{http://schemas.android.com/apk/res/android}'
 application = manifest.find('application')
 assert application.attrib[ns + 'allowBackup'] == 'false'

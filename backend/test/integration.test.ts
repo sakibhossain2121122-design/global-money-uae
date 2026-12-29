@@ -45,6 +45,35 @@ try {
   await t.test('wallet and rates unavailable, history empty',async()=>{assert.equal((await request('wallet','GET',undefined,alice)).body.balance,null);assert.equal((await request('rates','GET',undefined,alice)).body.value,null);assert.deepEqual((await request('transactions','GET',undefined,alice)).body,[]);});
   await t.test('beneficiary ownership and deletion',async()=>{const created=await request('beneficiaries','POST',{provider:'bKash',name:'Recipient',account:'01712345678'},alice);assert.equal(created.status,201);assert.equal((await request('beneficiaries','GET',undefined,bob)).body.length,0);await request('beneficiaries/'+created.body.id,'DELETE',undefined,bob);assert.equal((await request('beneficiaries','GET',undefined,alice)).body.length,1);await request('beneficiaries/'+created.body.id,'DELETE',undefined,alice);assert.equal((await request('beneficiaries','GET',undefined,alice)).body.length,0);});
   await t.test('support ticket persists and admin resolves',async()=>{const ticket=await request('support','POST',{subject:'Question',message:'Please help with account access.'},alice);assert.equal(ticket.status,201);assert.equal((await request('support','GET',undefined,bob)).body.length,0);await request('admin/support','PATCH',{id:ticket.body.id,status:'closed'},admin);assert.equal((await request('support','GET',undefined,alice)).body[0].status,'closed');});
+  await t.test('Premier upgrade, private invitations, chat, inbox and device ownership',async()=>{
+   const customer=(await request('me','GET',undefined,alice)).body.id;
+   const other=(await request('me','GET',undefined,bob)).body.id;
+   await pool.query('INSERT INTO transactions(customer_id) VALUES($1)',[customer]);
+   await pool.query(await readFile(new URL('../migrations/004_premier.sql',import.meta.url),'utf8'));
+   assert.equal((await request('transactions','GET',undefined,alice)).body.length,1);
+   const link='https://chat.whatsapp.com/'+'a'.repeat(22);
+   const invite={action:'invite',customer,link};
+   const post=(data:unknown,token=admin)=>request('admin/premier','POST',data,token);
+   const view=async(token:string)=>(await request('premier','GET',undefined,token)).body;
+   assert.equal((await post(invite,alice)).status,403);
+   assert.equal((await post({...invite,link:link+'.evil'})).status,400);
+   assert.equal((await post(invite)).status,200);
+   assert.equal((await post({...invite,customer:other})).status,409);
+   assert.equal((await view(alice)).link,link);
+   assert.deepEqual((await view(bob)).events,[]);
+   assert.equal((await view(bob)).link,null);
+   const chat={action:'chat',message:'Hello',officer:'Accounts Officer'};
+   assert.equal((await request('premier','POST',{...chat,customer:other},alice)).body.events[0].outgoing,true);
+   assert.equal((await view(bob)).events.length,0);
+   const reply=(await post({...chat,customer})).body.events[0];
+   assert.equal(reply.outgoing,false);
+   const read={action:'read',id:reply.id};
+   await request('premier','POST',read,bob);
+   assert.equal((await view(alice)).events[0].read_at,null);
+   assert.ok((await request('premier','POST',read,alice)).body.events[0].read_at);
+   assert.equal((await post({...invite,link:null})).body.link,null);
+   assert.equal((await request('premier','POST',{action:'device',token:'x'.repeat(64)},alice)).status,200);
+  });
   await t.test('rate configuration internal only',async()=>{assert.equal((await request('admin/rates','PUT',{value:'30.12'},admin)).status,200);assert.equal((await request('rates','GET',undefined,alice)).body.value,null);});
   await t.test('all money operations and identity uploads blocked',async()=>{for(const path of ['add-money','botim-money','payments','transfers','remittances','wallet/credit','wallet/debit','kyc/documents']){const r=await request(path,'POST',{},alice);assert.equal(r.status,503,path);assert.equal(r.body.error,'Service not yet available.');}});
   await t.test('database independently blocks posting',async()=>{await assert.rejects(()=>pool.query("INSERT INTO ledger_journals(idempotency_key) VALUES('test')"),/Service not yet available/);await assert.rejects(()=>pool.query('DELETE FROM ledger_entries'),/Service not yet available/);});
@@ -69,5 +98,6 @@ try {
   await t.test('suspension revokes sessions',async()=>{const id=(await request('me','GET',undefined,bob)).body.id;await request('admin/users','PATCH',{id,status:'suspended'},admin);assert.equal((await request('me','GET',undefined,bob)).status,401);});
   await t.test('expired session rejected',async()=>{await pool.query("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE customer_id=(SELECT id FROM customers WHERE email='admin@example.com')");assert.equal((await request('me','GET',undefined,admin)).status,401);});
   await t.test('logout revokes token',async()=>{assert.equal((await request('auth/logout','POST',{},alice)).status,200);assert.equal((await request('me','GET',undefined,alice)).status,401);});
+  assert.equal((await pool.query('SELECT * FROM premier_devices')).rowCount,0);
  });
 } finally {child.kill('SIGTERM');if(child.exitCode===null)await once(child,'exit');await pool.end();}
