@@ -1,6 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import TestSandbox from './TestSandbox';
 import SupportControl from './support-chat/SupportControl';
 import CommunityControl from './community/CommunityControl';
 type Row = Record<string, unknown>;
@@ -102,7 +103,7 @@ function App() {
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[from,setFrom]=useState(''),[to,setTo]=useState('');
  async function api(path:string,method='GET',body?:unknown,bearer=token) {
   const response=await fetch('/v1/'+path,{method,headers:{'Content-Type':'application/json',...(bearer?{Authorization:'Bearer '+bearer}:{})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store'});
-  if(!response.ok){if(response.status===401){setToken('');setRows([]);}throw new Error(response.status===403?'Administrator access required.':'Request failed ('+response.status+').');}
+  if(!response.ok){if(response.status===401){setToken('');setRows([]);}if(path==='admin/test-sandbox'){const detail=await response.json().catch(()=>null);if(typeof detail?.error==='string')throw new Error(detail.error);}throw new Error(response.status===403?'Administrator access required.':'Request failed ('+response.status+').');}
   return response.json();
  }
  async function perform(work:()=>Promise<void>) {setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}}
@@ -171,6 +172,7 @@ function App() {
  {!token?<form className="login" onSubmit={e=>void signIn(e)}><h2>Sign in</h2><label>Email<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form>:
  <><nav aria-label="Admin sections">{tabs.map(value=><button key={value} disabled={busy} aria-pressed={tab===value} onClick={()=>void perform(()=>load(value))}>{labels[value]}</button>)}<button className="logout" disabled={busy} onClick={()=>void perform(async()=>{await api('auth/logout','POST',{});setToken('');setRows([]);})}>Sign out</button></nav>
  <section><div className="section-head"><div><p className="eyebrow">CONTROL CENTRE</p><h2>{labels[tab]}</h2></div><button className="secondary" disabled={busy} onClick={()=>void perform(()=>load())}>Refresh</button></div>
+ {(requestTab||tab==='users')&&<TestSandbox api={api} mode={tab==='users'?'account':tab==='deposit-requests'?'add':'send'}/>}
  {tab==='pricing'&&<form className="editor" onSubmit={e=>{e.preventDefault();void perform(async()=>{await api('admin/pricing','PUT',{rate,service:form.service??'send_money',fixed_aed:form.fixed_aed??'0',percent:form.percent??'0',enabled:form.enabled==='true'});await load();});}}><h3>Manual staging configuration</h3><label>AED → BDT rate<input value={rate} required inputMode="decimal" onChange={e=>setRate(e.target.value)}/></label><label>Service<select value={form.service??'send_money'} onChange={e=>setForm({...form,service:e.target.value})}><option value="send_money">Send Money</option><option value="add_money">Add Money</option></select></label>{['fixed_aed','percent'].map(k=><label key={k}>{k.replace('_',' ')}<input value={form[k]??'0'} inputMode="decimal" onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Publish configured staging fee</label><button disabled={busy}>Save rate & fee</button><p>Manual staging quote only. No market rate is invented. No payment executes.</p></form>}
  {['payment-methods','payment-accounts','payout-banks'].includes(tab)&&<form className="editor" onSubmit={e=>{e.preventDefault();void perform(async()=>{
   const payload:Record<string,unknown>={...form};
