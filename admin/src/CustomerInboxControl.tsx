@@ -38,9 +38,18 @@ export default function CustomerInboxControl({api}:{api:Api}){
   try{await refresh(id);setNotice('One customer inbox message saved. No SMS or push sent.');}
   catch{setNotice('Message saved. History refresh failed; do not resend.');}
  }
+ async function sendTestPush(row:Notice){
+  if(!selected||row.customer_id!==selected.id||!uuid.test(row.id))return;
+  if(!window.confirm('Send this saved text to the designated staging test phone? It may appear on the lock screen. Confirm it is a generic preview message without names, account information, PIN, OTP, or other private data.'))return;
+  try{
+   const r=await api('admin/push/test','POST',{customer_id:selected.id,inbox_id:row.id,confirmTest:true,confirmPublicText:true});
+   setNotice(r?.status==='accepted_by_fcm'?'Firebase accepted the test. Verify the phone screen; do not retry automatically.':'Test delivery unconfirmed.');
+  }catch{setNotice('Test not confirmed. Check test eligibility and feature settings; do not retry automatically.');}
+ }
+ const safePreview=(message:string)=>!!message.trim()&&message.trim().length<=140&&!/[\p{N}@]|https?:|www\.|[\p{Cc}\p{Cf}]/iu.test(message.trim());
  return <section className="editor">
   <h3>Customer Notification Inbox</h3>
-  <p>Send a preview message to one explicitly selected active customer. No SMS, push or broadcast.</p>
+  <p>Send a preview message to one explicitly selected active customer. Inbox saves do not send SMS or push. Optional restricted test push is separate; no broadcast.</p>
   <form onSubmit={e=>{e.preventDefault();void run(search);}}>
    <label>Find customer<input value={query} disabled={busy} maxLength={120} placeholder="Name, mobile or customer ID" onChange={e=>{setQuery(e.target.value);setSelected(null);setResults([]);setHistory([]);setMessage('');}}/></label>
    <button disabled={busy||!query.trim()}>Search customers</button>
@@ -53,7 +62,7 @@ export default function CustomerInboxControl({api}:{api:Api}){
    <button disabled={busy||!message.trim()} onClick={()=>void run(send)}>Send to selected inbox</button>{' '}
    <button disabled={busy} className="secondary" onClick={()=>void run(()=>refresh(selected.id))}>Refresh history</button>
    <h4>Recent inbox history</h4><small>Selected customer's messages within latest 100 platform records.</small>
-   {history.map(r=><div key={r.id}><p>{r.message}</p><small>{r.created_at} · {r.read_at?'Read':'Unread'}</small></div>)}
+   {history.map(r=><div key={r.id}><p>{r.message}</p><small>{r.created_at} · {r.read_at?'Read':'Unread'}</small><div><button type="button" className="secondary" disabled={busy||!safePreview(r.message)} onClick={()=>void run(()=>sendTestPush(r))}>Send saved text to test phone</button></div></div>)}
   </div>}
   <p role="status">{notice}</p>
  </section>;
