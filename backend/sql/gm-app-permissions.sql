@@ -120,3 +120,27 @@ GRANT UPDATE (
  updated_by,updated_at
 ) ON catalog_logos TO gm_app;
 COMMIT;
+
+
+-- GM265 customer support team permissions
+BEGIN;
+
+GRANT SELECT ON
+ public.customer_support_team,
+ public.customer_private_support_group
+TO gm_app;
+
+GRANT INSERT (
+ customer_id,officer_role,officer_name,
+ whatsapp_number,active
+), UPDATE (
+ officer_name,whatsapp_number,active,updated_at
+) ON public.customer_support_team TO gm_app;
+
+GRANT INSERT (
+ customer_id,invite_url,welcome_message,active
+), UPDATE (
+ invite_url,welcome_message,active,updated_at
+) ON public.customer_private_support_group TO gm_app;
+
+COMMIT;
