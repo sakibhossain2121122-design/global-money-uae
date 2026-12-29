@@ -1,3 +1,4 @@
+import {readInbox,markInboxRead} from '../src/customer-inbox.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -28,7 +29,7 @@ try {
     await pool.query("INSERT INTO customers(email,password_hash,name) VALUES('keep@example.invalid','unused','Keep')");
     assert.equal(migrate().status, 0);
     assert.equal((await pool.query('SELECT count(*) FROM customers')).rows[0].count, '1');
-    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '29');
+    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '30');
   });
   await test('unknown schema and legacy unchecksummed records require review', async () => {
     await reset(); await pool.query("CREATE TABLE legacy_data(value text); INSERT INTO legacy_data VALUES('preserve')");
@@ -56,7 +57,7 @@ try {
     ]) {
       await fresh(); await pool.query(sql);
       assert.match(migrate().stderr, /Schema integrity mismatch/, sql);
-      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '29');
+      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '30');
     }
   });
   await test('gm_app permissions are idempotent, remove stale column grants and deny privilege escalation', async () => {
@@ -81,6 +82,16 @@ try {
         const customer={id:first,role:'customer'};
         const other={id:second,role:'customer'};
         const administrator={id:first,role:'admin'};
+        const message=(await connection.query("INSERT INTO customer_announcements(customer_id,message) VALUES($1,'Sample notification') RETURNING id",[first])).rows[0].id;
+        assert.equal((await readInbox(connection,customer)).length,1);
+        assert.deepEqual(await readInbox(connection,other),[]);
+        await assert.rejects(()=>readInbox(connection,administrator),/Customer required/);
+        await assert.rejects(()=>markInboxRead(connection,other,message),/Notification not found/);
+        const read=await markInboxRead(connection,customer,message);
+        assert.ok(read.read_at);
+        assert.deepEqual(await markInboxRead(connection,customer,message),read);
+        await assert.rejects(()=>connection.query("UPDATE customer_announcements SET message='tampered' WHERE id=$1",[message]),/permission denied/);
+        await assert.rejects(()=>connection.query("DELETE FROM customer_announcements WHERE id=$1",[message]),/permission denied/);
         assert.deepEqual(await readSupportTeam(connection,customer,null),{officers:[],group_url:null,welcome_message:''});
         for(const [i,role] of ['administrator','relationship_manager','accounts_officer'].entries()){
           await connection.query("INSERT INTO customer_support_team(customer_id,officer_role,officer_name,whatsapp_number,active) VALUES($1,$2,'Sample officer',$3,true)",[first,role,'+1000000000'+i]);
