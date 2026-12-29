@@ -27,6 +27,7 @@ import {
 
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
+import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
 import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
@@ -128,7 +129,7 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/test-deposit-review','/v1/admin/test-send-review','/v1/admin/test-deposit-reference','/v1/admin/test-send-reference','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/test-deposit-review','/v1/admin/test-send-review','/v1/admin/test-deposit-reference','/v1/admin/test-send-reference','/v1/admin/test-sandbox','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
    const gm240=gm240Paths.includes(path) && await gm240Gate(c);
    if(gm240 && !path.startsWith('/v1/admin/')){
      if(user.role!=='customer')throw new ApiError(403,'Customer required');
@@ -142,7 +143,13 @@ const server = createServer(async (req,res) => {
  body:()=>body(req,1500000),audit
  });
  const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
-   if(['/v1/admin/registration-settings','/v1/admin/registration-applications'].includes(path)){const r=await registration204({c,path,method,user,body:()=>body(req),audit});result=r.data;status=r.status;}
+   if(path==='/v1/admin/test-sandbox'){
+     if(user.role!=='admin'||!gm240)throw new ApiError(503,'Isolated staging test sandbox unavailable');
+     if(method!=='GET'&&method!=='POST')throw new ApiError(405,'Method not allowed');
+     try{result=adminTestSandbox.run(user.id,method==='POST'?await body(req):undefined);}
+     catch(error){if(error instanceof SandboxError)throw new ApiError(error.status,error.message);throw error;}
+   }
+   else if(['/v1/admin/registration-settings','/v1/admin/registration-applications'].includes(path)){const r=await registration204({c,path,method,user,body:()=>body(req),audit});result=r.data;status=r.status;}
    else if(premium){result=premium.data;status=premium.status??200;}
    else if(method==='POST' && path==='/v1/auth/logout') {await c.query('DELETE FROM sessions WHERE token_hash=$1',[digest(bearer)]);await audit('session.logout');result={ok:true};}
    else if(method==='GET' && path==='/v1/me') {
