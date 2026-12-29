@@ -1,4 +1,6 @@
 import type {PoolClient} from 'pg';
+import {gm240Customer} from './gm240-add-money.ts';
+import {ApiError} from './security.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 export type RecordScope='users'|'deposit-requests'|'send-money-requests';
 export function recordScope(value:unknown):value is RecordScope{
@@ -10,10 +12,19 @@ export function normalizeRecordQuery(value:unknown):string|null{
 }
 /** Admin read-only lookup. Bind the search term; never mutate balances or requests. */
 export async function readAdminRecords(c:PoolClient,scope:RecordScope,q:string,gm240:boolean,configuredCustomer:string|undefined){
- if(scope==='users')return (await c.query(
+ if(scope==='users'){
+ const rows=(await c.query(
   `SELECT id,email,name,uae_mobile,customer_care_name,status,role FROM customers
     WHERE ($1='' OR (role='customer' AND strpos(lower(concat_ws(' ',name,uae_mobile,id::text)),lower($1))>0))
     ORDER BY created_at DESC LIMIT 100`,[q])).rows;
+ // Only expose the non-spendable balance of the explicitly designated sample customer.
+ if(gm240&&configuredCustomer&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(configuredCustomer)&&rows.some(row=>row.id===configuredCustomer)){
+  try{await gm240Customer(c,configuredCustomer);}catch(error){if(error instanceof ApiError&&error.status===403)return rows;throw error;}
+  const balance=(await c.query(`SELECT (SELECT coalesce(sum(delta_minor),0)::text FROM dev_balance_events WHERE customer_id=$1) AS minor FROM development_control WHERE id=true AND balance_enabled=true`,[configuredCustomer])).rows[0];
+  if(typeof balance?.minor==='string')return rows.map(row=>row.id===configuredCustomer?{...row,simulated_balance_minor:balance.minor}:row);
+ }
+ return rows;
+ }
  if(scope==='deposit-requests')return (await c.query(
   `SELECT d.id,d.customer_id,c.name AS customer_name,
     CASE WHEN c.uae_mobile IS NULL THEN NULL ELSE '••••'||right(c.uae_mobile,4) END AS customer_mobile,
