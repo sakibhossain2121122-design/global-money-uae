@@ -745,7 +745,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
 
 } else if (method === 'GET' && path === '/v1/admin/deposit-requests') {
   if(user.role!=='admin')throw new ApiError(403,'Admin access required');
-  result=await readAdminRecords(c,'deposit-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID');
+  result=await readAdminRecords(c,'deposit-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID);
 
 } else if (method === 'PATCH' && ['/v1/admin/deposit-requests','/v1/admin/test-deposit-review'].includes(path)) {
   const restrictedTestReview=path === '/v1/admin/test-deposit-review';
@@ -948,7 +948,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
 
 } else if (method === 'GET' && path === '/v1/admin/send-money-requests') {
   if(user.role!=='admin')throw new ApiError(403,'Admin access required');
-  result=await readAdminRecords(c,'send-money-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID');
+  result=await readAdminRecords(c,'send-money-requests','',gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID);
 
 } else if (method === 'PATCH' && ['/v1/admin/send-money-requests','/v1/admin/test-send-review'].includes(path)) {
   const restrictedTestReview=path === '/v1/admin/test-send-review';
