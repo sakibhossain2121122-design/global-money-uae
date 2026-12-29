@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {PoolClient} from 'pg';
+import {normalizeRecordQuery,recordScope,readAdminRecords} from '../src/admin-record-search.ts';
+test('read-only parameterized name, mobile, and id lookup respects fixture eligibility',async()=>{
+ const account='11111111-1111-4111-8111-111111111111';
+ const sqls:{sql:string,params:unknown[]}[]=[];
+ const row={customer_id:account,customer_name:'TEST SAMPLE',customer_mobile:'••••0000',amount_aed:'10.00',fixture_only:true,receipt_fixture_key:'synthetic:sample',customer_note:'Synthetic request only',idempotency_key:'synthetic:sample'};
+ const client={query:async(sql:string,params:unknown[])=>{sqls.push({sql,params});return {rows:[row]};}} as unknown as PoolClient;
+ const q="x' OR 1=1; --";
+ const a=await readAdminRecords(client,'deposit-requests',q,false,account);
+ assert.equal(a[0].test_review_allowed,false);
+ assert.equal(a[0].amount_aed,'10.00');
+ const s=await readAdminRecords(client,'send-money-requests',q,true,account);
+ assert.equal(s[0].test_review_allowed,true);assert.equal(s[0].idempotency_key,undefined);
+ await readAdminRecords(client,'users',q,false,undefined);
+ assert(sqls.every(x=>x.sql.trim().startsWith('SELECT')&&!x.sql.includes(q)&&x.params[0]===q&&x.sql.includes('LIMIT 100')));
+ assert.equal(normalizeRecordQuery('  TEST  SAMPLE  '),'TEST SAMPLE');
+ assert.equal(normalizeRecordQuery('x'.repeat(121)),null);
+ assert.equal(recordScope('transactions'),false);
+});
