@@ -21,9 +21,6 @@ internal class AccountApi(
         it.openConnection() as HttpURLConnection
     }
 ) {
-
-
-
     @Volatile var token: String? = null
     fun paymentMethods(): String {
         check(!token.isNullOrBlank()) { "Sign in required" }
