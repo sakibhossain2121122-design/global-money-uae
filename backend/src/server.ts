@@ -25,6 +25,7 @@ import {
  updateSupportSettings
 } from './support-chat/settings.ts';
 
+import {gatewayReadiness} from './gateway-readiness.ts';
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
@@ -144,7 +145,11 @@ const server = createServer(async (req,res) => {
  body:()=>body(req,1500000),audit
  });
  const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
-   if(path==='/v1/admin/test-sandbox'){
+   if(path==='/v1/admin/gateway-readiness'){
+     if(user.role!=='admin')throw new ApiError(403,'Admin required');
+     if(method!=='GET')throw new ApiError(405,'Method not allowed');
+     result=gatewayReadiness();
+   }else if(path==='/v1/admin/test-sandbox'){
      if(user.role!=='admin'||!gm240)throw new ApiError(503,'Isolated staging test sandbox unavailable');
      if(method!=='GET'&&method!=='POST')throw new ApiError(405,'Method not allowed');
      try{result=adminTestSandbox.run(user.id,method==='POST'?await body(req):undefined);}
