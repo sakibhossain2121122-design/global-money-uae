@@ -19,3 +19,16 @@ test('read-only parameterized name, mobile, and id lookup respects fixture eligi
  assert.equal(normalizeRecordQuery('x'.repeat(121)),null);
  assert.equal(recordScope('transactions'),false);
 });
+
+test('configured sample balance is read only and never exposed to other customers',async()=>{
+ const account='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+ const rows=[{id:account,name:'Synthetic sample'},{id:other,name:'Other'}];
+ let allowed=true,enabled=true,queries=0;
+ const client={query:async(sql:string)=>{queries++;assert(sql.trim().startsWith('SELECT'));if(sql.includes('SELECT EXISTS'))return {rows:[{allowed}]};if(sql.includes('dev_balance_events'))return {rows:enabled?[{minor:'2000'}]:[]};return {rows};}} as unknown as PoolClient;
+ assert.equal((await readAdminRecords(client,'users',account,false,account))[0].simulated_balance_minor,undefined);
+ assert.equal(queries,1);
+ const found=await readAdminRecords(client,'users',account,true,account);
+ assert.equal(found[0].simulated_balance_minor,'2000');assert.equal(found[1].simulated_balance_minor,undefined);
+ allowed=false;assert.equal((await readAdminRecords(client,'users',account,true,account))[0].simulated_balance_minor,undefined);
+ allowed=true;enabled=false;assert.equal((await readAdminRecords(client,'users',account,true,account))[0].simulated_balance_minor,undefined);
+});
