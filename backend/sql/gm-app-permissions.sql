@@ -144,3 +144,9 @@ GRANT INSERT (
 ) ON public.customer_private_support_group TO gm_app;
 
 COMMIT;
+
+-- GM265 customer notification inbox
+BEGIN;
+GRANT SELECT ON public.customer_announcements TO gm_app;
+GRANT INSERT(customer_id,message), UPDATE(read_at) ON public.customer_announcements TO gm_app;
+COMMIT;
