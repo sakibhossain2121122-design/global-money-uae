@@ -26,6 +26,7 @@ import {
 } from './support-chat/settings.ts';
 
 import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
+import {testDepositReviewAllowed} from './test-deposit-review.ts';
 import {registration204, unifiedRegistrationPath204, stagingRegistrationAllowed} from './registration204.ts';
 import { premium15 } from './premium15.ts';
 import { logoManagement } from './logo-management.ts';
@@ -127,7 +128,7 @@ const server = createServer(async (req,res) => {
    const found=await c.query("SELECT c.id,c.email,c.name,c.role FROM sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.status='active'",[digest(bearer)]);
    const user=found.rows[0];if(!user) throw new ApiError(401,'Session expired'); actor=user.id;
    if(path.startsWith('/v1/admin/') && user.role!=='admin') throw new ApiError(403,'Forbidden');
-   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
+   const gm240Paths=['/v1/deposit-requests','/v1/deposit-requests/gallery','/v1/admin/deposit-requests','/v1/admin/test-deposit-review','/v1/admin/sample-receipt','/v1/staging-methods','/v1/send-money-requests','/v1/admin/send-money-requests'];
    const gm240=gm240Paths.includes(path) && await gm240Gate(c);
    if(gm240 && !path.startsWith('/v1/admin/')){
      if(user.role!=='customer')throw new ApiError(403,'Customer required');
@@ -741,9 +742,11 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
      FROM deposit_requests
      WHERE fixture_only=true
      ORDER BY created_at DESC LIMIT 100`
-  )).rows;
+  )).rows.map(row=>({...row,test_review_allowed:testDepositReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,row)}));
 
-} else if (method === 'PATCH' && path === '/v1/admin/deposit-requests') {
+} else if (method === 'PATCH' && ['/v1/admin/deposit-requests','/v1/admin/test-deposit-review'].includes(path)) {
+  const restrictedTestReview=path === '/v1/admin/test-deposit-review';
+  if(restrictedTestReview && !gm240) throw new ApiError(503,'Restricted test review unavailable');
   if (user.role !== 'admin')
     throw new ApiError(403,'Admin access required');
 
@@ -753,6 +756,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   const b=await body(req);
   const id=uuid(b.id);
   const next=String(b.status);
+  if(restrictedTestReview && (!['successful','rejected'].includes(next) || !['pending','under_review'].includes(String(b.expectedStatus)))) throw new ApiError(400,'Explicit test review and expected status required');
   const trx = next==='successful'
     ? String(b.transactionReference ?? '').trim().toUpperCase()
     : null;
@@ -762,7 +766,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
     throw new ApiError(400,'Valid test TRX ID required');
 
   const found=await c.query(
-    `SELECT status,customer_id FROM deposit_requests
+    `SELECT status,customer_id,fixture_only,receipt_fixture_key FROM deposit_requests
      WHERE id=$1 AND fixture_only=true
      FOR UPDATE`,[id]
   );
@@ -770,6 +774,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=(await c.query('SELEC
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
+  if(restrictedTestReview && !testDepositReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,found.rows[0])) throw new ApiError(403,'Designated synthetic test account required');
   if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
