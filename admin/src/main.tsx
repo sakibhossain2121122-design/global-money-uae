@@ -2,6 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 import TestSandbox from './TestSandbox';
+import CustomerInboxControl from './CustomerInboxControl';
 import SupportControl from './support-chat/SupportControl';
 import CommunityControl from './community/CommunityControl';
 import SupportTeamControl from './support-chat/SupportTeamControl';
@@ -212,7 +213,7 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='notifications'?<><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<><GatewayStatus api={api}/><LiveOverview api={api}/></>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='support-team'?<SupportTeamControl api={api}/>:tab==='registration'?<div className="editor">
+ {tab==='notifications'?<><CustomerInboxControl api={api}/><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<><GatewayStatus api={api}/><LiveOverview api={api}/></>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='support-team'?<SupportTeamControl api={api}/>:tab==='registration'?<div className="editor">
 <h3>Staging Registration Control</h3>
 <p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
 {typeof rows[0]?.enabled==='boolean'?<>
