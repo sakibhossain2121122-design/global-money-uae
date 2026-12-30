@@ -21,4 +21,5 @@ GRANT INSERT (
  customer_id,kind,points,reward_day,promo_code
 ) ON public.reward_events TO gm_app;
 
+GRANT UPDATE(enabled) ON public.reward_promos TO gm_app;
 COMMIT;
