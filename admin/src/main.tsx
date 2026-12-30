@@ -1,4 +1,5 @@
 import RewardsControl from './RewardsControl';
+import TutorialControl from './TutorialControl';
 import React, {useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
@@ -8,7 +9,7 @@ import SupportControl from './support-chat/SupportControl';
 import CommunityControl from './community/CommunityControl';
 import SupportTeamControl from './support-chat/SupportTeamControl';
 type Row = Record<string, unknown>;
-const tabs = ['overview','users','deposit-requests','send-money-requests','balances','sandbox','notifications','support','support-chat','support-team','community','transactions','pricing','payment-methods','payment-accounts','payout-banks','audit','provider-rates','registration','registration-applications','dev/kyc','logos'] as const;
+const tabs = ['overview','users','deposit-requests','send-money-requests','balances','sandbox','notifications','support','support-chat','support-team','community','transactions','pricing','payment-methods','payment-accounts','payout-banks','audit','provider-rates','registration','registration-applications','dev/kyc','logos','tutorials'] as const;
 
 const labels: Record<string,string> = {
  notifications:'SMS & Notifications', overview:'Dashboard', users:'Customers',
@@ -16,7 +17,7 @@ const labels: Record<string,string> = {
  transactions:'Transactions',
  pricing:'Rates & fees',
  'payment-methods':'Payment methods', 'payment-accounts':'UAE accounts', 'payout-banks':'Bangladesh banks', audit:'Audit trail',
- 'provider-rates':'Provider rates', registration:'Registration settings', 'registration-applications':'Registration approval', 'dev/kyc':'Sample KYC', balances:'Wallet balances', logos:'Logo management',
+ 'provider-rates':'Provider rates', registration:'Registration settings', 'registration-applications':'Registration approval', 'dev/kyc':'Sample KYC', balances:'Wallet balances', logos:'Logo management', tutorials:'Video Tutorial Management',
  'deposit-requests':'Add Money',
  'send-money-requests':'Send Money',sandbox:'Test Lab'
 };
@@ -127,7 +128,7 @@ function App() {
   return response.json();
  }
  async function perform(work:()=>Promise<void>) {setBusy(true);setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}}
- async function load(value:Tab=tab,query=value===tab?appliedQuery:''){setRows([]);setTab(value);setForm({});const searchable=['users','deposit-requests','send-money-requests','balances'].includes(value);const q=searchable?query.trim():'';setRecordQuery(q);setAppliedQuery(q);if(['notifications','overview','sandbox','logos','support-chat','support-team','community'].includes(value)||value==='balances'&&!q)return;const data=q?await api('admin/record-search','POST',{scope:value==='balances'?'users':value,query:q}):await api('admin/'+(value==='registration'?'registration-settings':value));if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
+ async function load(value:Tab=tab,query=value===tab?appliedQuery:''){setRows([]);setTab(value);setForm({});const searchable=['users','deposit-requests','send-money-requests','balances'].includes(value);const q=searchable?query.trim():'';setRecordQuery(q);setAppliedQuery(q);if(['notifications','overview','sandbox','logos','support-chat','support-team','community','tutorials'].includes(value)||value==='balances'&&!q)return;const data=q?await api('admin/record-search','POST',{scope:value==='balances'?'users':value,query:q}):await api('admin/'+(value==='registration'?'registration-settings':value));if(Array.isArray(data))setRows(data);else if(value==='pricing'&&Array.isArray(data?.rates)&&Array.isArray(data?.fees))setRows([...data.rates,...data.fees]);else throw new Error('Unexpected API response');}
  async function signIn(e:React.FormEvent){e.preventDefault();await perform(async()=>{const secret=password;setPassword('');const session=await api('auth/login','POST',{email,password:secret},'');const user=await api('me','GET',undefined,session.token);if(user.role!=='admin'){await api('auth/logout','POST',{},session.token);throw new Error('Administrator access required.');}const data=await api('admin/users','GET',undefined,session.token);setToken(session.token);setRows(data);setTab('users');setRecordQuery('');setAppliedQuery('');setEmail('');});}
 
  const requestTab = tab==='deposit-requests' ||
@@ -214,7 +215,7 @@ function App() {
   await load();
  });}}><h3>Provider staging configuration</h3><label>Provider<select required value={form.provider??''} onChange={e=>{const row=rows.find(r=>r.provider===e.target.value);setForm(row?Object.fromEntries(['provider','rate','fee_aed','min_aed','max_aed','enabled'].map(k=>[k,String(row[k]??'')])):{});}}><option value="">Select provider</option>{rows.map(row=><option key={String(row.provider)} value={String(row.provider)}>{String(row.provider)}</option>)}</select></label>{['rate','fee_aed','min_aed','max_aed'].map(k=><label key={k}>{k.replaceAll('_',' ')}<input required disabled={!form.provider} inputMode="decimal" value={form[k]??''} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}<label><input type="checkbox" checked={form.enabled==='true'} disabled={!form.provider} onChange={e=>setForm({...form,enabled:String(e.target.checked)})}/>Enable staging quote</label><button disabled={busy||!form.provider}>Save provider configuration</button><p>Manual sample rates only. This does not enable transfers or wallet posting.</p></form>}
  {tab==='transactions'&&<div className="filters"><label>From<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
- {tab==='notifications'?<><CustomerInboxControl api={api}/><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<><GatewayStatus api={api}/><LiveOverview api={api}/><RewardsControl api={api}/></>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='support-team'?<SupportTeamControl api={api}/>:tab==='registration'?<div className="editor">
+ {tab==='notifications'?<><CustomerInboxControl api={api}/><PushStatus api={api}/><NotificationPreview api={api}/></>:tab==='overview'?<><GatewayStatus api={api}/><LiveOverview api={api}/><RewardsControl api={api}/></>:tab==='tutorials'?<TutorialControl api={api}/>:tab==='community'?<CommunityControl api={api}/>:tab==='support-chat'?<SupportControl api={api}/>:tab==='support-team'?<SupportTeamControl api={api}/>:tab==='registration'?<div className="editor">
 <h3>Staging Registration Control</h3>
 <p>Authorized test accounts only. Phone ownership and identity remain unverified.</p>
 {typeof rows[0]?.enabled==='boolean'?<>
