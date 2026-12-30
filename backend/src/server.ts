@@ -1,3 +1,5 @@
+import {transactionInbox} from './transaction-inbox.ts';
+import {rewardsPreview} from './rewards-preview.ts';
 import {publicPreviewText} from './firebase/public-preview-text.ts';
 import {readInbox,markInboxRead} from './customer-inbox.ts';
 import {sendTestPush} from './firebase/sender.ts';
@@ -148,7 +150,12 @@ const server = createServer(async (req,res) => {
  body:()=>body(req,1500000),audit
  });
  const premium=logos??dev??await premium15({c,path,method,user,body:()=>body(req),audit});
-   if(path==='/v1/admin/gateway-readiness'){
+   const rewards=await rewardsPreview({
+     c,path,method,user,body:()=>body(req),audit
+   });
+   if(rewards!==undefined){
+     result=rewards;
+   }else if(path==='/v1/admin/gateway-readiness'){
      if(user.role!=='admin')throw new ApiError(403,'Admin required');
      if(method!=='GET')throw new ApiError(405,'Method not allowed');
      result=gatewayReadiness();
@@ -1018,6 +1025,12 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
     await audit('dev.balance.deposit',id);
   }
 
+  if(restrictedTestReview && gm240 && next==='successful'){
+    await transactionInbox(
+      c,'deposit',id,found.rows[0].customer_id
+    );
+  }
+
   await audit('deposit.fixture.review',id);
 
   result={
@@ -1236,6 +1249,12 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
      VALUES($1,$2,$3,$4)`,
     [id,actor,current,next]
   );
+
+  if(restrictedTestReview && gm240 && next==='successful'){
+    await transactionInbox(
+      c,'send',id,found.rows[0].customer_id
+    );
+  }
 
   await audit('send.fixture.review',id);
 
