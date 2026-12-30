@@ -31,7 +31,7 @@ import {
 
 import {gatewayReadiness} from './gateway-readiness.ts';
 import {readSupportTeam} from './support-team.ts';
-import {gm240Gate,gm240Customer} from './gm240-add-money.ts';
+import {gm240Gate,gm240Customer,sampleReviewCustomer} from './gm240-add-money.ts';
 import {testDepositReviewAllowed,testSendReviewAllowed} from './test-deposit-review.ts';
 import {adminTestSandbox,SandboxError} from './admin-test-sandbox.ts';
 import {readAdminRecords,normalizeRecordQuery,recordScope} from './admin-record-search.ts';
@@ -958,7 +958,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
-  if(restrictedTestReview && !testDepositReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,found.rows[0])) throw new ApiError(403,'Designated synthetic test account required');
+  if(restrictedTestReview && !testDepositReviewAllowed(gm240,await sampleReviewCustomer(c,gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,found.rows[0].customer_id),found.rows[0])) throw new ApiError(403,'Eligible synthetic staging account required');
   if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
@@ -1027,7 +1027,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
 
   if(restrictedTestReview && gm240 && next==='successful'){
     await transactionInbox(
-      c,'deposit',id,found.rows[0].customer_id
+      c,'deposit',id,found.rows[0].customer_id,gm240
     );
   }
 
@@ -1171,7 +1171,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
   if (!found.rowCount)
     throw new ApiError(404,'Request not found');
 
-  if(restrictedTestReview && !testSendReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,found.rows[0])) throw new ApiError(403,'Designated synthetic test account required');
+  if(restrictedTestReview && !testSendReviewAllowed(gm240,await sampleReviewCustomer(c,gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,found.rows[0].customer_id),found.rows[0])) throw new ApiError(403,'Eligible synthetic staging account required');
   if(gm240)await gm240Customer(c,found.rows[0].customer_id);
   const current=found.rows[0].status;
   if(b.expectedStatus!==undefined&&b.expectedStatus!==current)throw new ApiError(409,'Stale request; refresh required');
@@ -1252,7 +1252,7 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
 
   if(restrictedTestReview && gm240 && next==='successful'){
     await transactionInbox(
-      c,'send',id,found.rows[0].customer_id
+      c,'send',id,found.rows[0].customer_id,gm240
     );
   }
 
@@ -1307,8 +1307,8 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
 
   if(restrictedTestRef){
     const record=found.rows[0];
-    const allowed=deposit?testDepositReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,record):testSendReviewAllowed(gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,record);
-    if(!allowed)throw new ApiError(403,'Designated synthetic test account required');
+    const allowed=deposit?testDepositReviewAllowed(gm240,await sampleReviewCustomer(c,gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,record.customer_id),record):testSendReviewAllowed(gm240,await sampleReviewCustomer(c,gm240,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,record.customer_id),record);
+    if(!allowed)throw new ApiError(403,'Eligible synthetic staging account required');
     await gm240Customer(c,record.customer_id);
     if(b.expectedReference!==record.transaction_reference)throw new ApiError(409,'Stale test reference; refresh required');
   }

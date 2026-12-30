@@ -1,28 +1,31 @@
 import type {PoolClient} from 'pg';
+import {sampleReviewCustomer} from './gm240-add-money.ts';
 
 export async function transactionInbox(
  c:PoolClient,
  kind:'deposit'|'send',
  id:string,
- customerId:string
+ customerId:string,
+ stagingGate:boolean
 ){
- if(process.env.GM265_TRANSACTION_INBOX_ENABLED!=='true')
+ if(!stagingGate || process.env.GM265_TRANSACTION_INBOX_ENABLED!=='true' ||
+ process.env.GM264_CUSTOMER_INBOX_ENABLED!=='true')
   return;
 
  if(!customerId ||
- customerId!==process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID)
+ await sampleReviewCustomer(c,stagingGate,process.env.GM264_ADD_MONEY_TEST_CUSTOMER_ID,customerId)!==customerId)
   return;
 
  const sql=kind==='deposit'
  ? `SELECT amount_aed,transaction_reference,
-    reviewed_at AT TIME ZONE 'Asia/Dubai' AS uae_time
+    to_char(reviewed_at AT TIME ZONE 'Asia/Dubai','DD Mon YYYY HH12:MI:SS AM') AS stamp
     FROM deposit_requests
     WHERE id=$1 AND customer_id=$2
     AND fixture_only=true AND status='successful'`
  : `SELECT amount_aed,transaction_reference,
     provider_snapshot,rate_snapshot,fee_aed_snapshot,
     receiver_bdt,
-    reviewed_at AT TIME ZONE 'Asia/Dubai' AS uae_time
+    to_char(reviewed_at AT TIME ZONE 'Asia/Dubai','DD Mon YYYY HH12:MI:SS AM') AS stamp
     FROM service_requests
     WHERE id=$1 AND customer_id=$2
     AND request_type='send_money'
@@ -32,17 +35,12 @@ export async function transactionInbox(
 
  const row=(await c.query(sql,[id,customerId])).rows[0];
 
- if(!row ||
+ if(!row || !row.stamp ||
  !/^TEST-[A-Z0-9-]{3,60}$/.test(
  String(row.transaction_reference??'')))
   return;
 
- const date=(await c.query(
-  `SELECT to_char(
-   now() AT TIME ZONE 'Asia/Dubai',
-   'DD Mon YYYY HH12:MI:SS AM'
-  ) AS stamp`
- )).rows[0].stamp;
+ const date=row.stamp;
 
  const message=[
   kind==='deposit'
