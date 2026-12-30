@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import {randomInt} from 'node:crypto';
-import {spinSegments, pickWheelSegment} from './reward-wheel.ts';
+import {spinSegments, pickWheelSegment, dailySpinStatus} from './reward-wheel.ts';
 import {ApiError} from './security.ts';
 import {gm240Customer} from './gm240-add-money.ts';
 import {stagingRegistrationAllowed} from './registration204.ts';
@@ -124,7 +124,9 @@ export async function rewardsPreview(a:Args){
 
  if(path==='/v1/rewards'&&method==='GET'){
    const balance=(await c.query(
-     `SELECT COALESCE(sum(points),0)::int AS points
+     `SELECT COALESCE(sum(points),0)::int AS points,
+      count(*) FILTER (WHERE kind='spin' AND reward_day=(now() AT TIME ZONE 'Asia/Dubai')::date)::int AS spins_used,
+      ((date_trunc('day', now() AT TIME ZONE 'Asia/Dubai') + interval '1 day') AT TIME ZONE 'Asia/Dubai') AS spin_reset_at
       FROM reward_events WHERE customer_id=$1`,
      [user.id]
    )).rows[0];
@@ -133,6 +135,9 @@ export async function rewardsPreview(a:Args){
      enabled:settings.enabled,
      points:balance.points,
      daily_spin_limit:settings.daily_spin_limit,
+     ...dailySpinStatus(settings.daily_spin_limit,balance.spins_used),
+     spin_reset_at:balance.spin_reset_at,
+     spin_reset_timezone:'Asia/Dubai',
      spin_max_points:settings.spin_points,
      spin_segments:spinSegments(settings.spin_points),
      spin_wheel_version:1,

@@ -7,3 +7,6 @@
 - 409 settings changed: refresh the wheel before allowing another claim. The existing daily limit applies to both endpoints together.
 - Legacy /v1/rewards/spin remains unchanged for installed V9 apps. The new route uses the same restricted staging customer, maintenance, authorization, transaction and daily-limit guards; all points have no cash value.
 - No database migration is needed. Do not deploy or raise the admin maximum until the matching Android source and device flow have been verified.
+
+## Daily availability
+GET /v1/rewards also returns spin_used_today, spin_remaining_today, spin_limit_reached, spin_reset_at (timestamp for the next Dubai midnight), and spin_reset_timezone (Asia/Dubai). Count all legacy and numbered spin awards for this customer and Dubai reward day. Show the daily limit and remaining count; disable claims at zero. When a request conflicts (including stale settings or a concurrent spin), refresh these fields without retrying the claim. The server still enforces the limit transactionally. These fields are additive and do not require a migration.
