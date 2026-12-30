@@ -1,3 +1,4 @@
+import {publicPreviewText} from './firebase/public-preview-text.ts';
 import {readInbox,markInboxRead} from './customer-inbox.ts';
 import {sendTestPush} from './firebase/sender.ts';
 import {loadFirebaseConfig} from './firebase/config.ts';
@@ -432,6 +433,15 @@ else if(path==='/v1/admin/push/test'){
   throw new ApiError(400,'Test confirmation required');
 
  const target=uuid(process.env.GM264_PUSH_TEST_CUSTOMER_ID);
+ let publicText:string|undefined;
+ if(b.inbox_id!==undefined){
+  if(process.env.GM265_CUSTOM_TEST_PUSH_ENABLED!=='true' || process.env.GM264_CUSTOMER_INBOX_ENABLED!=='true')throw new ApiError(503,'Custom test push disabled');
+  if(b.confirmPublicText!==true || uuid(b.customer_id)!==target)throw new ApiError(403,'Designated test customer and public-text confirmation required');
+  const row=(await c.query('SELECT message FROM customer_announcements WHERE id=$1 AND customer_id=$2',[uuid(b.inbox_id),target])).rows[0];
+  const value=publicPreviewText(row?.message);
+  if(value===null)throw new ApiError(400,'Use short generic text without numbers, links or private data');
+  publicText=value;
+ }
 
  await c.query(
   'SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
@@ -458,8 +468,8 @@ else if(path==='/v1/admin/push/test'){
   throw new ApiError(429,'Test push rate limited');
 
  try {
-  await sendTestPush(devices[0].token);
-  await audit('push.test.accepted',target);
+  await sendTestPush(devices[0].token,process.env,fetch,publicText);
+  await audit(publicText===undefined?'push.test.accepted':'push.inbox_test.accepted',target);
   result={status:'accepted_by_fcm',deviceDeliveryVerified:false};
  } catch {
   await audit('push.test.unconfirmed',target);
@@ -518,10 +528,10 @@ else if(['/v1/notifications/inbox','/v1/notifications/read','/v1/admin/announcem
      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[target]);
      const recent=(await c.query("SELECT 1 FROM customer_announcements WHERE customer_id=$1 AND created_at>now()-interval '60 seconds' LIMIT 1",[target])).rowCount;
      if(recent)throw new ApiError(429,'Please wait 60 seconds');
-     const inserted=await c.query("INSERT INTO customer_announcements(customer_id,message) SELECT id,$1 FROM customers WHERE status='active' AND role='customer' AND id=$2",[b.message.trim(),target]);
+     const inserted=await c.query("INSERT INTO customer_announcements(customer_id,message) SELECT id,$1 FROM customers WHERE status='active' AND role='customer' AND id=$2 RETURNING id",[b.message.trim(),target]);
      if(!inserted.rowCount)throw new ApiError(404,'Active customer not found');
      await audit('announcement.create',target);
-     result={inbox_created:inserted.rowCount,push_sent:false,deviceDeliveryVerified:false};status=201;
+     result={inbox_created:inserted.rowCount,inbox_id:inserted.rows[0].id,push_sent:false,deviceDeliveryVerified:false};status=201;
    }else throw new ApiError(405,'Method not allowed');
  }else if(path==='/v1/notifications/inbox'&&method==='GET'){
    result=await readInbox(c,user);

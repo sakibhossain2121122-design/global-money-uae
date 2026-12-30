@@ -1,7 +1,10 @@
+import {publicPreviewText} from './public-preview-text.ts';
 import { sign } from 'node:crypto';
 import { loadFirebaseConfig } from './config.ts';
 
-export async function sendTestPush(token: string, env: NodeJS.ProcessEnv = process.env, request: typeof fetch = fetch): Promise<void> {
+export async function sendTestPush(token: string, env: NodeJS.ProcessEnv = process.env, request: typeof fetch = fetch, publicText?: string): Promise<void> {
+  const body=publicText===undefined?'Test notification':publicPreviewText(publicText);
+  if(body===null || (publicText!==undefined && env.GM265_CUSTOM_TEST_PUSH_ENABLED!=='true'))throw new Error('Custom test push unavailable');
   const config = await loadFirebaseConfig(env).catch(() => {
     console.warn(JSON.stringify({
       event: 'push.config.failed'
@@ -24,7 +27,7 @@ export async function sendTestPush(token: string, env: NodeJS.ProcessEnv = proce
   }
   const credentials = await auth.json() as {access_token?:unknown};
   if (typeof credentials.access_token !== 'string' || !credentials.access_token) throw new Error('Push authentication failed');
-  const response = await request('https://fcm.googleapis.com/v1/projects/global-money-uae/messages:send',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+credentials.access_token,'Content-Type':'application/json'},body:JSON.stringify({message:{token,notification:{title:'GLOBAL MONEY UAE Preview',body:'Test notification'},android:{ttl:'60s'}}})});
+  const response = await request('https://fcm.googleapis.com/v1/projects/global-money-uae/messages:send',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+credentials.access_token,'Content-Type':'application/json'},body:JSON.stringify({message:{token,notification:{title:'GLOBAL MONEY UAE Preview',body},android:{ttl:'60s'}}})});
   if (!response.ok) {
     console.warn(JSON.stringify({
       event: 'push.fcm.failed',
