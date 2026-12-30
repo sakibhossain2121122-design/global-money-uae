@@ -33,3 +33,12 @@ export async function gm240Customer(c:PoolClient,id:string){
 ) AS allowed`,[id,process.env.GM260_AUTO_PREVIEW_REGISTRATION==='true'])).rows[0];
  if(x?.allowed!==true)throw new ApiError(403,'Approved sample customer required');
 }
+
+/** Opt-in expansion only after the staging gate and approved sample account check. */
+export async function sampleReviewCustomer(c:PoolClient,gate:boolean,configured:string|undefined,id:unknown):Promise<string|undefined>{
+ if(!gate)return undefined;
+ if(process.env.GM265_ALL_SAMPLE_REVIEWS_ENABLED!=='true')return configured;
+ if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))return undefined;
+ try{await gm240Customer(c,id);return id;}
+ catch(error){if(error instanceof ApiError&&error.status===403)return undefined;throw error;}
+}
