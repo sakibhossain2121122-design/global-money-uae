@@ -18,3 +18,13 @@ export function pickWheelSegment(segments:readonly number[], draw:(max:number)=>
    throw new RangeError('Invalid spin wheel index');
  return {index,points:segments[index]};
 }
+
+export function dailySpinStatus(limit:number,used:number){
+ if(!Number.isInteger(limit)||limit<1||limit>5||!Number.isInteger(used)||used<0)
+   throw new RangeError('Invalid daily spin usage');
+ return {
+   spin_used_today:used,
+   spin_remaining_today:Math.max(0,limit-used),
+   spin_limit_reached:used>=limit
+ };
+}
