@@ -1,5 +1,6 @@
 import {transactionInbox} from './transaction-inbox.ts';
 import {rewardsPreview} from './rewards-preview.ts';
+import {readPublicTutorials, manageTutorials} from './tutorial-videos.ts';
 import {publicPreviewText} from './firebase/public-preview-text.ts';
 import {readInbox,markInboxRead} from './customer-inbox.ts';
 import {sendTestPush} from './firebase/sender.ts';
@@ -101,7 +102,10 @@ const server = createServer(async (req,res) => {
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
   let result: unknown; let status=200;
   const mobilePath204=unifiedRegistrationPath204(path);
-  if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req,
+  if(path==='/v1/tutorials'){
+   if(method!=='GET')throw new ApiError(405,'Method not allowed');
+   result=await readPublicTutorials(c);
+  }else if(method==='POST'&&['/v1/auth/mobile/register','/v1/auth/mobile/login'].includes(mobilePath204)){if(!allowAuth204(mobilePath204,req.socket.remoteAddress??'unknown'))throw new ApiError(429,'Too many attempts');const r=await registration204({c,path:mobilePath204,method,legacy:path!==mobilePath204,body:()=>body(req,
     path==='/v1/auth/mobile/register' &&
     process.env.GM260_PREVIEW_UPLOAD_ENABLED==='true'
     ? (
@@ -155,6 +159,8 @@ const server = createServer(async (req,res) => {
    });
    if(rewards!==undefined){
      result=rewards;
+   }else if(path==='/v1/admin/tutorials'){
+     result=await manageTutorials(c,user,method,()=>body(req),audit);
    }else if(path==='/v1/admin/gateway-readiness'){
      if(user.role!=='admin')throw new ApiError(403,'Admin required');
      if(method!=='GET')throw new ApiError(405,'Method not allowed');
