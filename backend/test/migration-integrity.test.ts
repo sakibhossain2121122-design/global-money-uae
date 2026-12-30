@@ -29,7 +29,7 @@ try {
     await pool.query("INSERT INTO customers(email,password_hash,name) VALUES('keep@example.invalid','unused','Keep')");
     assert.equal(migrate().status, 0);
     assert.equal((await pool.query('SELECT count(*) FROM customers')).rows[0].count, '1');
-    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '30');
+    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '31');
   });
   await test('unknown schema and legacy unchecksummed records require review', async () => {
     await reset(); await pool.query("CREATE TABLE legacy_data(value text); INSERT INTO legacy_data VALUES('preserve')");
@@ -57,7 +57,7 @@ try {
     ]) {
       await fresh(); await pool.query(sql);
       assert.match(migrate().stderr, /Schema integrity mismatch/, sql);
-      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '30');
+      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '31');
     }
   });
   await test('gm_app permissions are idempotent, remove stale column grants and deny privilege escalation', async () => {
@@ -74,6 +74,20 @@ try {
       await app.query("INSERT INTO audit_logs(action) VALUES('test.append')");
       const first=(await app.query("SELECT id FROM customers WHERE email='app@example.invalid'")).rows[0].id;
       const second=(await app.query("INSERT INTO customers(email,password_hash,name) VALUES('other@example.invalid','hash','Other') RETURNING id")).rows[0].id;
+      // Migration 031: least-privilege preview rewards, including row-lock permissions.
+      const settings=(await app.query('SELECT enabled FROM reward_settings WHERE id=true FOR UPDATE')).rows[0];
+      assert.equal(settings.enabled,false);
+      await app.query('UPDATE reward_settings SET enabled=true WHERE id=true');
+      await app.query("INSERT INTO reward_promos(code,points,enabled,expires_at,max_uses) VALUES('SAMPLE-031',5,true,now()+interval '1 day',2)");
+      assert.equal((await app.query("SELECT code FROM reward_promos WHERE code='SAMPLE-031' FOR UPDATE")).rows[0].code,'SAMPLE-031');
+      await app.query("INSERT INTO reward_events(customer_id,kind,points,reward_day,promo_code) VALUES($1,'promo',5,current_date,'SAMPLE-031')",[first]);
+      await assert.rejects(()=>app.query("INSERT INTO reward_events(customer_id,kind,points,reward_day,promo_code) VALUES($1,'promo',5,current_date,'SAMPLE-031')",[first]),/duplicate key/);
+      await app.query("INSERT INTO reward_events(customer_id,kind,points,reward_day) VALUES($1,'checkin',5,current_date)",[first]);
+      await assert.rejects(()=>app.query("INSERT INTO reward_events(customer_id,kind,points,reward_day) VALUES($1,'checkin',5,current_date)",[first]),/duplicate key/);
+      await assert.rejects(()=>app.query('UPDATE reward_events SET points=100'),/permission denied/);
+      await assert.rejects(()=>app.query('DELETE FROM reward_events'),/permission denied/);
+      await assert.rejects(()=>app.query('DELETE FROM reward_promos'),/permission denied/);
+      await app.query('UPDATE reward_settings SET enabled=false WHERE id=true');
       const invite='https://chat.whatsapp.com/FixtureGroupA123456789';
       await app.query("INSERT INTO customer_private_support_group(customer_id,invite_url,welcome_message,active) VALUES($1,$2,'Private welcome',true)",[first,invite]);
       await assert.rejects(() => app.query("INSERT INTO customer_private_support_group(customer_id,invite_url,active) VALUES($1,$2,true)",[second,invite]), /duplicate key/);
