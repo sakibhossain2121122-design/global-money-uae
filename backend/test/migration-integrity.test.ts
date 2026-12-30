@@ -29,7 +29,7 @@ try {
     await pool.query("INSERT INTO customers(email,password_hash,name) VALUES('keep@example.invalid','unused','Keep')");
     assert.equal(migrate().status, 0);
     assert.equal((await pool.query('SELECT count(*) FROM customers')).rows[0].count, '1');
-    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '31');
+    assert.equal((await pool.query("SELECT count(*) FROM schema_migrations WHERE length(checksum)=64")).rows[0].count, '32');
   });
   await test('unknown schema and legacy unchecksummed records require review', async () => {
     await reset(); await pool.query("CREATE TABLE legacy_data(value text); INSERT INTO legacy_data VALUES('preserve')");
@@ -57,7 +57,7 @@ try {
     ]) {
       await fresh(); await pool.query(sql);
       assert.match(migrate().stderr, /Schema integrity mismatch/, sql);
-      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '31');
+      assert.equal((await pool.query('SELECT count(*) FROM schema_migrations')).rows[0].count, '32');
     }
   });
   await test('gm_app permissions are idempotent, remove stale column grants and deny privilege escalation', async () => {
@@ -74,6 +74,13 @@ try {
       await app.query("INSERT INTO audit_logs(action) VALUES('test.append')");
       const first=(await app.query("SELECT id FROM customers WHERE email='app@example.invalid'")).rows[0].id;
       const second=(await app.query("INSERT INTO customers(email,password_hash,name) VALUES('other@example.invalid','hash','Other') RETURNING id")).rows[0].id;
+      const tutorials=(await app.query('SELECT key,enabled FROM tutorial_videos ORDER BY key')).rows;
+      assert.deepEqual(tutorials.map(t=>t.key),['account_opening','add_money','send_money']);
+      assert.ok(tutorials.every(t=>!t.enabled));
+      await app.query("UPDATE tutorial_videos SET video_url='https://media.example.com/add-money.mp4',enabled=true WHERE key='add_money'");
+      await assert.rejects(()=>app.query("UPDATE tutorial_videos SET video_url=NULL WHERE key='add_money'"),/check constraint/);
+      await assert.rejects(()=>app.query('DELETE FROM tutorial_videos'),/permission denied/);
+      await assert.rejects(()=>app.query("UPDATE tutorial_videos SET key='send_money' WHERE key='add_money'"),/permission denied/);
       // Migration 031: least-privilege preview rewards, including row-lock permissions.
       const settings=(await app.query('SELECT enabled FROM reward_settings WHERE id=true FOR UPDATE')).rows[0];
       assert.equal(settings.enabled,false);

@@ -1,0 +1,7 @@
+# GM265 V11 tutorial videos (preview only)
+
+Three keys: add_money, send_money, account_opening. The last tutorial is visible before sign-in. 
+GET /v1/tutorials is public metadata only. It returns enabled and videos (key and video_url), excluding disabled or unapproved URLs. No real customer information or authentication credentials are returned.
+GET /v1/admin/tutorials requires existing admin session and returns allowed_hosts and three configuration rows. PATCH accepts exactly {"key":"add_money","enabled":true,"video_url":"https://media.example.com/add-money.mp4"}. Set null and enabled false to remove a link. The media host must be a public HTTPS MP4 host controlled by the project owner; URL parameters, credentials and unknown hosts are rejected.
+No media is uploaded to the free Render backend or stored in PostgreSQL. Upload sample screen recordings to separately selected static/object storage, then paste approved public HTTPS MP4 URLs in Admin. No customer details, credentials, real payment instructions or live documents in tutorials. The server does not fetch video URLs.
+Migration 032 is additive. Apply as database owner only after CI, staging backup and checked migration history 031; apply sql/gm-tutorial-permissions.sql afterward. Keep GM265_TUTORIALS_ENABLED false until staging migration, runtime permissions and matching clients are verified. Then configure GM265_TUTORIAL_VIDEO_HOSTS with exact approved hosts and enable the staging flag; production unaffected. No money or KYC processing changes.
