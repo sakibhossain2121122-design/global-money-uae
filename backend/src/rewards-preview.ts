@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {randomInt} from 'node:crypto';
+import {spinSegments, pickWheelSegment} from './reward-wheel.ts';
 import {ApiError} from './security.ts';
 import {gm240Customer} from './gm240-add-money.ts';
 import {stagingRegistrationAllowed} from './registration204.ts';
@@ -132,6 +133,9 @@ export async function rewardsPreview(a:Args){
      enabled:settings.enabled,
      points:balance.points,
      daily_spin_limit:settings.daily_spin_limit,
+     spin_max_points:settings.spin_points,
+     spin_segments:spinSegments(settings.spin_points),
+     spin_wheel_version:1,
      preview_only:true,
      cash_value:false
    };
@@ -158,8 +162,10 @@ export async function rewardsPreview(a:Args){
  let kind:string;
  let points:number;
  let code:string|null=null;
+ let wheelIndex:number|undefined;
+ let wheelSegments:number[]|undefined;
 
- if(path==='/v1/rewards/spin'){
+ if(path==='/v1/rewards/spin'||path==='/v1/rewards/wheel-spin'){
    kind='spin';
    const used=(await c.query(
      `SELECT count(*)::int AS n FROM reward_events
@@ -171,7 +177,20 @@ export async function rewardsPreview(a:Args){
    if(used>=settings.daily_spin_limit)
      throw new ApiError(409,'Daily spin limit reached');
 
-   points=randomInt(1,settings.spin_points+1);
+   if(path==='/v1/rewards/wheel-spin'){
+     const b=await body();
+     if(b.spin_wheel_version!==1)
+       throw new ApiError(400,'Unsupported spin wheel version');
+     if(b.spin_max_points!==settings.spin_points)
+       throw new ApiError(409,'Spin settings changed. Refresh rewards.');
+     wheelSegments=spinSegments(settings.spin_points);
+     const selection=pickWheelSegment(wheelSegments);
+     wheelIndex=selection.index;
+     points=selection.points;
+   }else{
+     // Keep the legacy V9 endpoint compatible with older APKs.
+     points=randomInt(1,settings.spin_points+1);
+   }
 
  }else if(path==='/v1/rewards/checkin'){
    kind='checkin';
@@ -234,5 +253,6 @@ export async function rewardsPreview(a:Args){
 
  await audit('rewards.preview.'+kind,event.id);
 
- return {...event,preview_only:true,cash_value:false};
+ return {...event,preview_only:true,cash_value:false,
+   ...(wheelIndex===undefined?{}:{wheel_index:wheelIndex,spin_segments:wheelSegments,spin_wheel_version:1})};
 }
