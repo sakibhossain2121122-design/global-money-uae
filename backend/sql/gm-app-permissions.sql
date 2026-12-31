@@ -177,3 +177,20 @@ GRANT INSERT (
 
 GRANT UPDATE(enabled) ON public.reward_promos TO gm_app;
 COMMIT;
+
+-- GM265 migration 032: EPS configuration permissions
+BEGIN;
+
+GRANT SELECT ON public.eps_settings TO gm_app;
+
+GRANT UPDATE (
+ master_enabled,
+ card_enabled,
+ visa_enabled,
+ mastercard_enabled,
+ amex_enabled,
+ updated_at,
+ updated_by
+) ON public.eps_settings TO gm_app;
+
+COMMIT;

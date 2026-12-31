@@ -31,6 +31,134 @@ try {
   const admin=(await request('auth/login','POST',{email:'admin@example.com',password:pass})).body.token;
   await t.test('session hashes only stored',async()=>{const rows=(await pool.query('SELECT token_hash FROM sessions')).rows;assert.equal(rows.length,3);assert(rows.every(r=>r.token_hash!==alice&&r.token_hash.length===64));});
   await t.test('anonymous and customer cannot access admin',async()=>{assert.equal((await request('admin/users')).status,401);assert.equal((await request('admin/users','GET',undefined,alice)).status,403);assert.equal((await request('admin/users','GET',undefined,admin)).status,200);});
+
+  await t.test('EPS configuration security',async()=>{
+   const path='admin/eps-controls';
+
+   const off={
+     master_enabled:false,
+     card_enabled:false,
+     visa_enabled:false,
+     mastercard_enabled:false,
+     amex_enabled:false
+   };
+
+   const on={
+     master_enabled:true,
+     card_enabled:true,
+     visa_enabled:true,
+     mastercard_enabled:true,
+     amex_enabled:true
+   };
+
+   assert.equal((await request(path)).status,401);
+   assert.equal((await request(path,'GET',undefined,alice)).status,403);
+   assert.equal((await request(path,'PUT',on,alice)).status,403);
+
+   const initial=await request(path,'GET',undefined,admin);
+   assert.equal(initial.status,200);
+   assert.equal(initial.body.masterEnabled,false);
+
+   assert.equal((await request(path,'PUT',{
+     ...on,visa_enabled:'true'
+   },admin)).status,400);
+
+   assert.equal((await request(path,'PUT',{
+     ...on,realPaymentsEnabled:true
+   },admin)).status,400);
+
+   const saved=await request(path,'PUT',on,admin);
+   assert.equal(saved.status,200);
+   assert.equal(saved.body.masterEnabled,true);
+   assert.equal(saved.body.cardEnabled,true);
+   assert.equal(saved.body.brands.visa,true);
+   assert.equal(saved.body.brands.mastercard,true);
+   assert.equal(saved.body.brands.amex,true);
+
+   assert.equal(saved.body.realPaymentsEnabled,false);
+   assert.equal(saved.body.walletPostingEnabled,false);
+   assert.equal(saved.body.payoutsEnabled,false);
+
+   const reread=await request(path,'GET',undefined,admin);
+   assert.equal(reread.status,200);
+   assert.equal(reread.body.brands.visa,true);
+
+   const disabled=await request(path,'PUT',{
+     ...on,master_enabled:false
+   },admin);
+   assert.equal(disabled.status,200);
+   assert.equal(disabled.body.cardEnabled,false);
+   assert.equal(disabled.body.brands.visa,false);
+   assert.equal(disabled.body.brands.mastercard,false);
+   assert.equal(disabled.body.brands.amex,false);
+
+   assert.equal((await request(path,'PUT',off,admin)).status,200);
+
+   const audit=await pool.query(
+     "SELECT count(*) FROM audit_logs WHERE action=$1",
+     ['eps.configuration.updated']
+   );
+   assert.equal(Number(audit.rows[0].count),3);
+  });
+  await t.test('EPS customer configuration security',async()=>{
+   const path='admin/eps-controls';
+   const customer='eps-config';
+
+   const off={
+    master_enabled:false,
+    card_enabled:false,
+    visa_enabled:false,
+    mastercard_enabled:false,
+    amex_enabled:false
+   };
+
+   assert.equal((await request(customer)).status,401);
+
+   for(const brand of ['visa','mastercard','amex']){
+    const config={
+     ...off,
+     master_enabled:true,
+     card_enabled:true,
+     [brand+'_enabled']:true
+    };
+
+    assert.equal(
+     (await request(path,'PUT',config,admin)).status,200
+    );
+
+    const result=await request(customer,'GET',undefined,alice);
+
+    assert.equal(result.status,200);
+    assert.equal(result.body.cardConfigured,true);
+
+    for(const name of ['visa','mastercard','amex']){
+     assert.equal(result.body.brands[name],name===brand);
+    }
+
+    assert.equal(result.body.showExchangeRate,false);
+    assert.equal(result.body.paymentAvailable,false);
+    assert.equal(result.body.realPaymentsEnabled,false);
+    assert.equal(result.body.updated_by,undefined);
+    assert.equal(result.body.settings,undefined);
+   }
+
+   assert.equal(
+    (await request(customer,'PUT',off,alice)).status,404
+   );
+
+   assert.equal(
+    (await request(path,'PUT',off,admin)).status,200
+   );
+
+   const disabled=await request(customer,'GET',undefined,alice);
+
+   assert.equal(disabled.status,200);
+   assert.equal(disabled.body.cardConfigured,false);
+   assert.equal(disabled.body.brands.visa,false);
+   assert.equal(disabled.body.brands.mastercard,false);
+   assert.equal(disabled.body.brands.amex,false);
+  });
+
   await t.test('public registration cannot assign admin role',async()=>assert.equal((await request('me','GET',undefined,alice)).body.role,'customer'));
   await t.test('invalid and oversized JSON rejected',async()=>{
    const invalid=await fetch(endpoint+'me',{method:'PATCH',headers:{Authorization:'Bearer '+alice,'Content-Type':'application/json'},body:'{'});assert.equal(invalid.status,400);

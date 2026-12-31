@@ -1,3 +1,4 @@
+import {epsControls} from './eps-controls.ts';
 import {transactionInbox} from './transaction-inbox.ts';
 import {rewardsPreview} from './rewards-preview.ts';
 import {publicPreviewText} from './firebase/public-preview-text.ts';
@@ -155,6 +156,61 @@ const server = createServer(async (req,res) => {
    });
    if(rewards!==undefined){
      result=rewards;
+   }else if(path==='/v1/admin/eps-controls'){
+     if(user.role!=='admin')
+       throw new ApiError(403,'Admin required');
+
+     if(method!=='GET' && method!=='PUT')
+       throw new ApiError(405,'Method not allowed');
+
+     if(method==='PUT'){
+       const input=await body(req);
+       const keys=[
+         'master_enabled',
+         'card_enabled',
+         'visa_enabled',
+         'mastercard_enabled',
+         'amex_enabled'
+       ] as const;
+
+       if(!input || typeof input!=='object' ||
+          Object.keys(input).length!==keys.length ||
+          !keys.every(k=>typeof input[k]==='boolean'))
+         throw new ApiError(400,'Invalid EPS configuration');
+
+       await c.query(
+         `UPDATE public.eps_settings SET
+           master_enabled=$1,
+           card_enabled=$2,
+           visa_enabled=$3,
+           mastercard_enabled=$4,
+           amex_enabled=$5,
+           updated_at=now(),
+           updated_by=$6
+          WHERE id=true`,
+         [...keys.map(k=>input[k]),user.id]
+       );
+
+       await audit('eps.configuration.updated');
+     }
+
+     const settings=(await c.query(
+       'SELECT * FROM public.eps_settings WHERE id=true'
+     )).rows[0];
+
+     if(!settings)
+       throw new ApiError(503,'EPS configuration missing');
+
+     result={
+       settings,
+       ...epsControls({
+         EPS_ENABLED:String(settings.master_enabled),
+         EPS_CARD_ENABLED:String(settings.card_enabled),
+         EPS_VISA_ENABLED:String(settings.visa_enabled),
+         EPS_MASTERCARD_ENABLED:String(settings.mastercard_enabled),
+         EPS_AMEX_ENABLED:String(settings.amex_enabled)
+       })
+     };
    }else if(path==='/v1/admin/gateway-readiness'){
      if(user.role!=='admin')throw new ApiError(403,'Admin required');
      if(method!=='GET')throw new ApiError(405,'Method not allowed');
@@ -1345,6 +1401,31 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
     fixtureOnly:true,
     postingEnabled:false,
     payoutEnabled:false
+  };
+
+} else if (method === 'GET' && path === '/v1/eps-config') {
+  const settings=(await c.query(
+    'SELECT master_enabled,card_enabled,visa_enabled,mastercard_enabled,amex_enabled FROM public.eps_settings WHERE id=true'
+  )).rows[0];
+
+  if(!settings)
+    throw new ApiError(503,'Payment configuration unavailable');
+
+  const config=epsControls({
+    EPS_ENABLED:String(settings.master_enabled),
+    EPS_CARD_ENABLED:String(settings.card_enabled),
+    EPS_VISA_ENABLED:String(settings.visa_enabled),
+    EPS_MASTERCARD_ENABLED:String(settings.mastercard_enabled),
+    EPS_AMEX_ENABLED:String(settings.amex_enabled)
+  });
+
+  result={
+    cardConfigured:config.cardEnabled,
+    brands:config.brands,
+    currencies:config.currencies,
+    showExchangeRate:false,
+    paymentAvailable:false,
+    realPaymentsEnabled:false
   };
 
 } else if (method === 'GET' && path === '/v1/payment-methods') {
