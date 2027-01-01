@@ -193,4 +193,14 @@ GRANT UPDATE (
  updated_by
 ) ON public.eps_settings TO gm_app;
 
+-- GM265 migration 033: sandbox top-ups and one-time preview balance credits.
+DO $$ BEGIN
+ IF to_regclass('public.eps_sandbox_top_ups') IS NOT NULL THEN
+  GRANT SELECT ON public.eps_sandbox_top_ups TO gm_app;
+  GRANT INSERT (customer_id,request_key,merchant_reference,amount_aed_minor,amount_bdt_minor)
+    ON public.eps_sandbox_top_ups TO gm_app;
+  GRANT UPDATE (state,checkout_url,eps_payment_reference) ON public.eps_sandbox_top_ups TO gm_app;
+ END IF;
+END $$;
+
 COMMIT;

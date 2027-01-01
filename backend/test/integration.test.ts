@@ -113,6 +113,8 @@ try {
    };
 
    assert.equal((await request(customer)).status,401);
+   assert.equal((await request('eps-sandbox/top-ups')).status,401);
+   assert.equal((await request('eps-sandbox/top-ups','GET',undefined,alice)).status,503);
 
    for(const brand of ['visa','mastercard','amex']){
     const config={
@@ -138,6 +140,7 @@ try {
     assert.equal(result.body.showExchangeRate,false);
     assert.equal(result.body.paymentAvailable,false);
     assert.equal(result.body.realPaymentsEnabled,false);
+    assert.equal(result.body.sandboxCheckoutAvailable,false);
     assert.equal(result.body.updated_by,undefined);
     assert.equal(result.body.settings,undefined);
    }

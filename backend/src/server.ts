@@ -1,4 +1,5 @@
 import {epsControls} from './eps-controls.ts';
+import {createEpsSandboxTopUp,epsSandboxSettings,readOpenEpsSandboxTopUp,verifyEpsSandboxTopUp} from './eps-sandbox/top-ups.ts';
 import {transactionInbox} from './transaction-inbox.ts';
 import {rewardsPreview} from './rewards-preview.ts';
 import {publicPreviewText} from './firebase/public-preview-text.ts';
@@ -97,6 +98,11 @@ const server = createServer(async (req,res) => {
   const method = req.method;
   if (!limiter.allow(req.socket.remoteAddress ?? 'unknown')) throw new ApiError(429,'Too many requests');
   if (method==='GET' && path==='/health') {send(res,200,{status:'ok'}); return;}
+  if (method==='GET' && path==='/eps-sandbox/return') {
+    res.writeHead(200, {'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    res.end('EPS Sandbox checkout. Return to GLOBAL MONEY UAE to check your payment.');
+    return;
+  }
   if (unavailable.test(path)) financialPosting();
   await c.query('BEGIN');
   const audit = async(action:string,target:string|null=null) => {await c.query('INSERT INTO audit_logs(actor_id,action,target) VALUES($1,$2,$3)',[actor,action,target]);};
@@ -154,7 +160,22 @@ const server = createServer(async (req,res) => {
    const rewards=await rewardsPreview({
      c,path,method,user,body:()=>body(req),audit
    });
-   if(rewards!==undefined){
+   const epsSandboxVerify=path.match(/^\/v1\/eps-sandbox\/top-ups\/([a-f0-9-]{36})\/verify$/);
+   if(path==='/v1/eps-sandbox/top-ups' || epsSandboxVerify){
+     if(method!=='POST' && (method!=='GET' || epsSandboxVerify))throw new ApiError(405,'Method not allowed');
+     const sandbox=epsSandboxSettings();
+     if(!sandbox || sandbox.customerId!==user.id || user.role!=='customer' || !await gm240Gate(c)){
+       throw new ApiError(503,'Sandbox checkout unavailable');
+     }
+     await gm240Customer(c,user.id);
+     const control=(await c.query(`SELECT e.master_enabled AND e.card_enabled AND
+       (e.visa_enabled OR e.mastercard_enabled OR e.amex_enabled) AND d.balance_enabled AS enabled
+       FROM eps_settings e CROSS JOIN development_control d WHERE e.id=true AND d.id=true FOR SHARE`)).rows[0];
+     if(control?.enabled!==true)throw new ApiError(503,'Sandbox checkout unavailable');
+     if(method==='GET')result=await readOpenEpsSandboxTopUp(c,sandbox);
+     else if(epsSandboxVerify)result=await verifyEpsSandboxTopUp(c,sandbox,epsSandboxVerify[1],audit);
+     else result=await createEpsSandboxTopUp(c,sandbox,await body(req));
+   }else if(rewards!==undefined){
      result=rewards;
    }else if(path==='/v1/admin/eps-controls'){
      if(user.role!=='admin')
@@ -1418,6 +1439,9 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
     EPS_MASTERCARD_ENABLED:String(settings.mastercard_enabled),
     EPS_AMEX_ENABLED:String(settings.amex_enabled)
   });
+  const sandbox=epsSandboxSettings();
+  const sandboxCheckoutAvailable=Boolean(sandbox && sandbox.customerId===user.id && user.role==='customer' &&
+    Object.values(config.brands).some(Boolean) && await gm240Gate(c).catch(()=>false));
 
   result={
     cardConfigured:config.cardEnabled,
@@ -1425,7 +1449,9 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
     currencies:config.currencies,
     showExchangeRate:false,
     paymentAvailable:false,
-    realPaymentsEnabled:false
+    realPaymentsEnabled:false,
+    sandboxCheckoutAvailable,
+    sandboxRatePaisaPerAed:sandboxCheckoutAvailable?sandbox?.ratePaisaPerAed:null
   };
 
 } else if (method === 'GET' && path === '/v1/payment-methods') {

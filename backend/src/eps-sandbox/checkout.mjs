@@ -109,6 +109,7 @@ export async function verifySandboxCheckout(config, order, fetchImpl = globalThi
       (result.Currency !== undefined && result.Currency !== 'BDT')) {
     throw new Error('EPS sandbox verification does not match the payment order');
   }
+  if (typeof result.Status !== 'string' || !result.Status.trim()) throw new Error('EPS sandbox payment status is missing');
   if (result.Status !== 'Success') return { status: result.Status, verified: false };
   if (typeof result.EpsTransactionId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(result.EpsTransactionId)) {
     throw new Error('EPS sandbox transaction reference is missing or invalid');
