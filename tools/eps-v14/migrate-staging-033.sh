@@ -2,6 +2,61 @@
 set -euo pipefail
 umask 077
 
+validate_owner_url() {
+  GM204_COPIED_VALUE="$1" node --input-type=module - <<'VALIDATE'
+const expectedInstance = 'dpg-dc7ih7gn74is73bb79gg';
+const copied = process.env.GM204_COPIED_VALUE.trim();
+const quoted = /^(?:psql\s+)?(['"])(postgres(?:ql)?:\/\/[^\r\n]+)\1$/i.exec(copied);
+const input = quoted?.[2] ?? copied;
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+let target;
+let username;
+let database;
+try {
+  target = new URL(input);
+  username = decodeURIComponent(target.username);
+  database = decodeURIComponent(target.pathname);
+} catch {
+  fail('Copy the complete External Database URL from Render Connect.');
+}
+if (!['postgres:', 'postgresql:'].includes(target.protocol)) {
+  fail('Copy External Database URL from Connect. It begins with postgresql:// or postgres://.');
+}
+if (database !== '/gm204_staging') fail('This URL does not select the gm204_staging database.');
+const host = target.hostname.toLowerCase();
+const instanceLabel = host.split('.')[0];
+if (!host.endsWith('.render.com')) fail('Choose the External Database URL. An internal hostname cannot be used from Termux.');
+if (instanceLabel !== expectedInstance && instanceLabel !== `${expectedInstance}-a`) {
+  fail('Open the gm204-staging-db page in Render and copy that instance’s External Database URL.');
+}
+if (!['gm204_owner', 'gm204_owner_v2'].includes(username)) {
+  fail('This URL uses a non-owner login. Copy the owner connection URL from the database page.');
+}
+if (!target.password) fail('Copy the complete owner URL, including its hidden password.');
+if (target.port && target.port !== '5432') fail('Choose the direct External Database URL, port 5432.');
+target.username = username;
+target.pathname = database;
+target.search = '';
+target.hash = '';
+target.searchParams.set('sslmode', 'verify-full');
+process.stdout.write(target.href);
+VALIDATE
+}
+
+while true; do
+  IFS= read -r -s -p 'Paste the Render External Database URL for gm204-staging-db: ' staging_owner_url
+  printf '\n'
+  if staging_owner_url="$(validate_owner_url "$staging_owner_url")"; then
+    break
+  fi
+  printf '%s\n' 'Copy the correct value and try again, or press Ctrl+C to stop.'
+done
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf -- "$work_dir"' EXIT
 version="55fba717824a52d49278cd7afd53ca9866e52f17"
@@ -13,30 +68,12 @@ tar -xzf "$work_dir/source.tar.gz" -C "$work_dir" --strip-components=1
 cd "$work_dir/backend"
 npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 
-IFS= read -r -s -p 'Paste the Render External Database URL for gm204-staging-db: ' staging_owner_url
-printf '\n'
-
 GM204_MIGRATION_URL="$staging_owner_url" node --input-type=module - <<'JS'
 import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 
 async function main() {
-  let target;
-  try {
-    target = new URL(process.env.GM204_MIGRATION_URL);
-  } catch {
-    throw new Error('Paste the complete Render External Database URL.');
-  }
-  const { GM204_MIGRATION_URL: _secret, ...env } = process.env;
-  if (!['postgres:', 'postgresql:'].includes(target.protocol) ||
-      target.pathname !== '/gm204_staging' ||
-      !/^dpg-dc7ih7gn74is73bb79gg-a\.[a-z0-9-]+-postgres\.render\.com$/.test(target.hostname) ||
-      !['gm204_owner', 'gm204_owner_v2'].includes(target.username)) {
-    throw new Error('The URL must belong to the owner of the gm204-staging-db Render database.');
-  }
-  target.search = '';
-  target.searchParams.set('sslmode', 'verify-full');
-  const connectionString = target.href;
+  const { GM204_MIGRATION_URL: connectionString, ...env } = process.env;
   delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   delete env.NODE_TLS_REJECT_UNAUTHORIZED;
   const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10000 });
