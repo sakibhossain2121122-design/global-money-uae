@@ -963,11 +963,22 @@ else if(method==='GET' && path==='/v1/admin/users') result=await readAdminRecord
   result={...created.rows[0],fixtureOnly:true,postingEnabled:false};
 
 } else if (method === 'GET' && path === '/v1/deposit-requests') {
+  const sandboxHistory = gm240 ? `
+     UNION ALL
+     SELECT top_up.id,'eps-sandbox-card',
+      (top_up.amount_aed_minor::numeric / 100)::numeric(16,2),'successful',
+      true,credit.created_at,credit.created_at,top_up.eps_payment_reference,credit.created_at
+     FROM eps_sandbox_top_ups top_up
+     JOIN dev_balance_events credit
+       ON credit.idempotency_key=top_up.id AND credit.customer_id=top_up.customer_id
+      AND credit.delta_minor=top_up.amount_aed_minor
+     WHERE top_up.customer_id=$1 AND top_up.state='credited'` : '';
   result=(await c.query(
     `SELECT id,payment_method_id,amount_aed,status,
      fixture_only,created_at,updated_at,transaction_reference,reference_updated_at
      FROM deposit_requests
      WHERE customer_id=$1 AND fixture_only=true
+     ${sandboxHistory}
      ORDER BY created_at DESC LIMIT 100`,
     [actor]
   )).rows;
