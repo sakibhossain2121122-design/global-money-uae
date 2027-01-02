@@ -1,5 +1,6 @@
 import {processGalleryImage} from './gallery-image.ts';
 import {validateUploadedDocument} from './preview-documents.ts';
+import {verifyRegistrationPhone} from './firebase-registration-phone.ts';
 import type {PoolClient} from 'pg';
 import {ApiError, text, password, hashPassword, verifyPassword, token, digest, uuid, Limiter} from './security.ts';
 export function mobile204(value:unknown):string {
@@ -67,6 +68,7 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
   const consent=legacy ? b.sampleOnly===true && ['SAMPLE-UAE-ID','SAMPLE-PASSPORT'].includes(String(b.fixture)) && (b.email===undefined||b.email===''||(typeof b.email==='string'&&b.email.toLowerCase().endsWith('.invalid'))) : b.acceptUnverified===true;
   if(!consent||pass!==b.confirmPassword)throw new ApiError(400,'Consent and matching passwords required');
   if(!limits.allow(digest(mobile)))throw new ApiError(429,'Try again later');
+  const phoneVerified=await verifyRegistrationPhone(b.phoneIdToken,mobile);
   if(b.documents!==undefined &&
      (legacy ||
       process.env.GM260_AUTO_PREVIEW_REGISTRATION!=='true' ||
@@ -148,7 +150,7 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
 
    if(Object.keys(b).some(k=>![
     'name','mobile','password',
-    'confirmPassword','acceptUnverified','fixture','documents'
+    'confirmPassword','acceptUnverified','fixture','documents','phoneIdToken'
    ].includes(k)))
     throw new ApiError(400,'Unsupported registration field');
 
@@ -172,6 +174,7 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
     throw new ApiError(409,'Account unavailable; use existing login');
 
    await audit('gm260.preview.customer.created',r.rows[0].id);
+   if(phoneVerified)await audit('registration.phone.verified',r.rows[0].id);
 
    if(fixture!==undefined){
     const sample=await c.query(
@@ -202,15 +205,18 @@ export async function registration204({c,path,method,user,body,audit,legacy=fals
     accountCreated:true,
     reviewRequired:false,
     customerId:r.rows[0].id,
-    phoneVerified:false,
+    phoneVerified,
     identityVerified:false,
     financialServicesEnabled:false
    }};
   }
   // Identical public response on duplicate; no existing credential changed.
   const r=await c.query('INSERT INTO gm204_registration_applications(mobile,name,password_hash) SELECT $1,$2,$3 WHERE NOT EXISTS(SELECT 1 FROM customers WHERE uae_mobile=$1) ON CONFLICT DO NOTHING RETURNING id',[mobile,name,hash]);
-  if(r.rowCount)await audit('registration.application.created',r.rows[0].id);
-  return {status:202,data:{ok:true,reviewRequired:true,phoneVerified:false,identityVerified:false,financialServicesEnabled:false}};
+  if(r.rowCount){
+   await audit('registration.application.created',r.rows[0].id);
+   if(phoneVerified)await audit('registration.phone.verified',r.rows[0].id);
+  }
+  return {status:202,data:{ok:true,reviewRequired:true,phoneVerified,identityVerified:false,financialServicesEnabled:false}};
  }
  if(method==='POST'&&path==='/v1/auth/mobile/login'){
   const maintenance=(await c.query('SELECT maintenance FROM development_control WHERE id=true')).rows[0];

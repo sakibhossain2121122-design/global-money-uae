@@ -6,7 +6,7 @@
     "start": "node src/server.ts",
     "migrate": "node src/migrate.ts",
     "bootstrap-admin": "node src/bootstrap-admin.ts",
-    "test": "node --test test/public-preview-text.test.ts test/gateway-readiness.test.ts test/test-deposit-review.test.ts test/admin-test-sandbox.test.ts test/admin-record-search.test.ts test/rewards-preview.test.ts test/reward-wheel.test.ts test/transaction-inbox.test.ts && node src/security.test.ts && node src/premium.test.ts && node test/gm204-pilot-auth.test.ts && node --test test/gm204-admin-bootstrap.test.ts",
+    "test": "node --test test/public-preview-text.test.ts test/gateway-readiness.test.ts test/test-deposit-review.test.ts test/admin-test-sandbox.test.ts test/admin-record-search.test.ts test/rewards-preview.test.ts test/reward-wheel.test.ts test/transaction-inbox.test.ts test/firebase-registration-phone.test.ts && node src/security.test.ts && node src/premium.test.ts && node test/gm204-pilot-auth.test.ts && node --test test/gm204-admin-bootstrap.test.ts",
     "test:migrations": "node test/migrations-premium.test.ts",
     "typecheck": "tsc --noEmit",
     "test:integration": "node test/integration.test.ts",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@img/sharp-wasm32": "^0.35.6",
     "file-type": "^22.3.0",
+    "firebase-admin": "14.7.0",
     "pg": "8.16.3",
     "sharp": "^0.35.6"
   },
